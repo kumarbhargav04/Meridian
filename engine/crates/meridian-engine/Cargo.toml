@@ -7,10 +7,15 @@ description = "Local HTTP service exposing the Meridian browser engine to the Py
 
 [dependencies]
 axum = "0.8"
+base64 = "0.23.1"
+futures-util = "0.3.34"
+meridian-browser = { version = "0.1.0", path = "../meridian-browser" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 subtle = "2"
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync", "process", "fs"] }
+tokio-stream = { version = "0.1.19", features = ["sync"] }
+tokio-tungstenite = "0.29.0"
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 

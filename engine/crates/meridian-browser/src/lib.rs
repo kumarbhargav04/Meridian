@@ -1,13 +1,26 @@
 //! Browser engine abstraction for Meridian.
 //!
-//! Phase 1 (this file) defines the shared vocabulary: engine kinds, launch configuration
-//! and typed errors. The `BrowserEngine` trait and its implementations
-//! (`ChromiumCdpEngine`, `ObscuraEngine`) are added in Phase 2.
+//! - Shared vocabulary: engine kinds, launch configuration and typed errors.
+//! - [`BrowserEngine`] trait implemented by [`ChromiumCdpEngine`] (Chrome/Edge via CDP)
+//!   and [`ObscuraEngine`] (evaluation adapter, currently reports `Unsupported`).
+//! - [`url_policy`]: SSRF / scheme validation applied before every navigation.
+
+pub mod cdp;
+pub mod chromium;
+pub mod engine;
+pub mod obscura;
+pub mod url_policy;
 
 use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
+
+pub use chromium::ChromiumCdpEngine;
+pub use engine::{
+    unique_id, BrowserEngine, EngineCapabilities, NavigationResult, PageInfo, WaitUntil,
+};
+pub use obscura::ObscuraEngine;
 
 /// Which browser implementation a session should use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -15,7 +28,7 @@ use serde::{Deserialize, Serialize};
 pub enum EngineKind {
     /// Standard Chromium (Chrome/Edge) controlled through the DevTools Protocol.
     Chromium,
-    /// Obscura headless browser (evaluated in Phase 2; never assumed compatible).
+    /// Obscura headless browser (evaluated in Phase 2; adapter reports `Unsupported`).
     Obscura,
 }
 
@@ -74,6 +87,8 @@ impl Default for LaunchConfig {
 pub enum EngineError {
     #[error("invalid configuration: {0}")]
     InvalidConfiguration(String),
+    #[error("invalid URL: {0}")]
+    InvalidUrl(String),
     #[error("operation not supported by this engine: {0}")]
     Unsupported(String),
     #[error("navigation failed: {0}")]

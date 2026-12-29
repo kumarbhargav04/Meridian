@@ -4,7 +4,7 @@ import { StatusPill, toneForStatus } from '../components/StatusPill';
 
 const phaseRoadmap = [
   { phase: 'Phase 1', name: 'Application foundation', state: 'Complete' },
-  { phase: 'Phase 2', name: 'Rust browser engine', state: 'Planned' },
+  { phase: 'Phase 2', name: 'Rust browser engine', state: 'Complete' },
   { phase: 'Phase 3', name: 'Python intelligence layer', state: 'Planned' },
   { phase: 'Phase 4', name: 'Browser interaction', state: 'Planned' },
   { phase: 'Phase 5', name: 'Multi-website research', state: 'Planned' },

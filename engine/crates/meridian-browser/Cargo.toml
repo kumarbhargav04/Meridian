@@ -6,8 +6,15 @@ rust-version.workspace = true
 description = "BrowserEngine abstraction and browser implementations for Meridian"
 
 [dependencies]
+async-trait = "0.1.95"
+base64 = "0.23.1"
+futures-util = "0.3.34"
 serde = { workspace = true }
+serde_json.workspace = true
 thiserror = "2"
+tokio = { workspace = true, features = ["process", "fs", "sync", "io-util"] }
+tokio-tungstenite = "0.29.0"
+url = "2.5.9"
 
 [dev-dependencies]
 serde_json = { workspace = true }

@@ -92,6 +92,10 @@ class EngineSupervisor:
         env["MERIDIAN_ENGINE_TOKEN"] = self._token
         env["MERIDIAN_ENGINE_HOST"] = host
         env["MERIDIAN_ENGINE_PORT"] = str(port)
+        if self._settings.engine_allow_private_hosts:
+            env["MERIDIAN_ENGINE_ALLOW_PRIVATE_HOSTS"] = "1"
+        else:
+            env.pop("MERIDIAN_ENGINE_ALLOW_PRIVATE_HOSTS", None)
         env.setdefault("RUST_LOG", "info")
 
         self._stopping = False
@@ -131,11 +135,20 @@ class EngineSupervisor:
         self._stopping = True
         await self._terminate()
         if self._output_task is not None:
-            self._output_task.cancel()
+            # Give the output pump a moment to drain the final lines before cancelling,
+            # otherwise shutdown log lines are lost.
             try:
-                await self._output_task
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                await asyncio.wait_for(asyncio.shield(self._output_task), timeout=1.0)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
                 pass
+            except Exception:  # noqa: BLE001 - never let log pump errors break shutdown
+                pass
+            if not self._output_task.done():
+                self._output_task.cancel()
+                try:
+                    await self._output_task
+                except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                    pass
             self._output_task = None
 
     async def _terminate(self) -> None:
@@ -143,19 +156,32 @@ class EngineSupervisor:
         if proc is None:
             return
         if proc.returncode is None:
-            try:
-                proc.terminate()
-                await asyncio.wait_for(proc.wait(), timeout=5.0)
-            except ProcessLookupError:
-                pass
-            except asyncio.TimeoutError:
+            # Ask the engine to shut down gracefully first so it closes browser
+            # sessions and child browsers. Fall back to terminate/kill.
+            if self._url is not None:
                 try:
-                    proc.kill()
-                    await proc.wait()
+                    await asyncio.wait_for(
+                        self.build_client(default_timeout=2.0).shutdown(timeout=2.0),
+                        timeout=2.5,
+                    )
+                    await asyncio.wait_for(proc.wait(), timeout=8.0)
+                except (EngineError, asyncio.TimeoutError, ProcessLookupError):
+                    pass
+            if proc.returncode is None:
+                try:
+                    proc.terminate()
+                    await asyncio.wait_for(proc.wait(), timeout=5.0)
                 except ProcessLookupError:
                     pass
+                except asyncio.TimeoutError:
+                    try:
+                        proc.kill()
+                        await proc.wait()
+                    except ProcessLookupError:
+                        pass
         logger.info("engine_stopped", extra=log_extra(pid=proc.pid))
         self._process = None
+        self._url = None
 
     async def _pump_output(self) -> None:
         proc = self._process
@@ -195,6 +221,7 @@ class EngineSupervisor:
             "version": data.get("version"),
             "service": data.get("service"),
             "uptime_seconds": data.get("uptime_seconds"),
+            "capabilities": data.get("capabilities", []),
             "url": self._url,
             "pid": self.pid,
         }

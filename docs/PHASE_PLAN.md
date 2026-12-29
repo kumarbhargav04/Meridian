@@ -53,15 +53,15 @@ explicitly and never reported as passed.
 - [x] Independent review done; findings fixed; report + status updated.
 
 ### Phase 2 — Rust Browser Engine
-- [ ] `BrowserEngine` trait implemented per `ARCHITECTURE.md` §2.2 with typed errors.
-- [ ] `ChromiumCdpEngine`: launch (installed Chrome/Edge, isolated temp profile, loopback debugging port), navigate, wait_for_navigation, DOM inspection, accessibility inspection, screenshot (valid PNG), page state, close.
-- [ ] Engine HTTP API + SSE events for sessions/navigate/dom/accessibility/screenshot/state implemented and documented.
-- [ ] Python `engine_client` covers the endpoints with timeout/error mapping and tests.
-- [ ] Obscura evaluated with real tests (launch/version, navigate, DOM, AX, screenshot, click); results table = pass/fail/blocked; `ObscuraEngine` wired where capabilities pass, otherwise typed `Unsupported` + safe Chromium fallback.
-- [ ] Stealth Compatibility Mode flag plumbed (default OFF) and logged per session; never bypasses protections.
-- [ ] URL policy enforced (http/https only; block file://, javascript:, private/loopback/metadata unless test allow-list).
-- [ ] Browser reliability tests pass against real Chromium on local fixture pages; screenshots saved and inspected.
-- [ ] Independent review done; report + status updated.
+- [x] `BrowserEngine` trait implemented per `ARCHITECTURE.md` §2.2 with typed errors.
+- [x] `ChromiumCdpEngine`: launch (installed Chrome/Edge, isolated temp profile, loopback debugging port), navigate, wait_for_navigation, DOM inspection, accessibility inspection, screenshot (valid PNG), page state, close.
+- [x] Engine HTTP API + SSE events for sessions/navigate/dom/accessibility/screenshot/state implemented and documented.
+- [x] Python `engine_client` covers the endpoints with timeout/error mapping and tests.
+- [x] Obscura evaluated with real tests (launch/version, navigate, DOM, AX, screenshot, click); results table = pass/fail/blocked; `ObscuraEngine` wired where capabilities pass, otherwise typed `Unsupported` + safe Chromium fallback.
+- [x] Stealth Compatibility Mode flag plumbed (default OFF) and logged per session; never bypasses protections.
+- [x] URL policy enforced (http/https only; block file://, javascript:, private/loopback/metadata unless test allow-list).
+- [x] Browser reliability tests pass against real Chromium on local fixture pages; screenshots saved and inspected.
+- [x] Independent review done; report + status updated.
 
 ### Phase 3 — Python Intelligence Layer
 - [ ] Task API: create (idempotency), list, get, start, pause, resume, cancel, retry, delete; DB persisted.

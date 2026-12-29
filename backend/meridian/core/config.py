@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     engine_bin: Path | None = None
     engine_autostart: bool = True
     engine_start_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+    # Test-fixtures only: allow the engine to open loopback/private addresses.
+    # Cloud metadata endpoints stay blocked. Keep false in normal use (SSRF policy).
+    engine_allow_private_hosts: bool = False
 
     # --- NVIDIA NIM ---
     nvidia_api_key: SecretStr | None = None

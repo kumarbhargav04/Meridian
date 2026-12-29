@@ -64,15 +64,47 @@ async fn main() -> ExitCode {
         "meridian-engine listening (auth required)"
     );
 
-    let state = AppState::new(token);
-    let app = build_router(state);
+    let allow_private_hosts = matches!(
+        env_or("MERIDIAN_ENGINE_ALLOW_PRIVATE_HOSTS", "0").as_str(),
+        "1" | "true" | "TRUE" | "yes"
+    );
+    if allow_private_hosts {
+        tracing::warn!(
+            "MERIDIAN_ENGINE_ALLOW_PRIVATE_HOSTS is enabled: loopback/private navigation targets are allowed (test fixtures only)"
+        );
+    }
+
+    let state = AppState::with_private_host_policy(token, allow_private_hosts);
+    let app = build_router(state.clone());
+
+    // Close browser sessions as soon as a shutdown is requested (Ctrl-C or the
+    // authenticated /v1/shutdown route) so SSE streams finish and child browsers
+    // never outlive the engine.
+    let shutdown_state = state.clone();
+    let mut shutdown_rx = state.subscribe_shutdown();
+    tokio::spawn(async move {
+        let _ = shutdown_rx.changed().await;
+        shutdown_state.notify_shutdown().await;
+    });
+
+    let api_shutdown = state.subscribe_shutdown();
+    let graceful = async move {
+        let mut api_shutdown = api_shutdown;
+        tokio::select! {
+            _ = shutdown_signal() => {},
+            _ = async { let _ = api_shutdown.changed().await; } => {},
+        }
+    };
+
     if let Err(err) = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(graceful)
         .await
     {
         eprintln!("server error: {err}");
+        state.shutdown_all().await;
         return ExitCode::from(1);
     }
+    state.shutdown_all().await;
     tracing::info!("meridian-engine stopped");
     ExitCode::SUCCESS
 }

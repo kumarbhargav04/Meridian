@@ -1,0 +1,290 @@
+"""Phase 2 integration tests: real Rust engine process + real Chromium via CDP.
+
+These tests launch `meridian-engine.exe` (built from `engine/`) with private-host
+navigation enabled for local fixture pages, then drive an actual headless Chrome/Edge
+through the authenticated `/v1` HTTP API. If the engine binary or a Chromium browser
+is missing, the tests skip with an explicit reason instead of faking a pass.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from collections.abc import AsyncIterator, Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from meridian.core.config import Settings
+from meridian.engine_client.client import EngineClient, EngineHTTPError
+from meridian.engine_client.process import EngineStartError, EngineSupervisor
+
+from .conftest import make_settings
+
+pytestmark = pytest.mark.integration
+
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+_FIXTURE_PAGES = {
+    "/": (
+        "<!doctype html><html><head><title>Meridian Fixture</title></head>"
+        "<body><h1>Hello Fixture</h1><p id='note'>local test page</p>"
+        "<script>window.__fixtureValue = 42;</script></body></html>"
+    ),
+    "/second": (
+        "<!doctype html><html><head><title>Second Page</title></head>"
+        "<body><h1>Second</h1></body></html>"
+    ),
+}
+
+
+@pytest.fixture()
+def fixture_site() -> Iterator[str]:
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - stdlib naming
+            body = _FIXTURE_PAGES.get(self.path)
+            if body is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            payload = body.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args: object) -> None:  # silence test server logs
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+async def _make_engine(settings: Settings) -> AsyncIterator[EngineClient]:
+    if not settings.resolved_engine_bin.is_file():
+        pytest.skip(f"engine binary not built at {settings.resolved_engine_bin}")
+    supervisor = EngineSupervisor(settings)
+    try:
+        await supervisor.start()
+    except EngineStartError as exc:
+        pytest.skip(f"engine could not start: {exc}")
+    client = supervisor.build_client(default_timeout=30.0)
+    health = await client.health()
+    if not health.get("browser", {}).get("found"):
+        await supervisor.stop()
+        pytest.skip("no Chromium-based browser installed on this machine")
+    try:
+        yield client
+    finally:
+        await supervisor.stop()
+
+
+@pytest.fixture()
+async def engine(tmp_path) -> AsyncIterator[EngineClient]:
+    settings = make_settings(tmp_path, engine_allow_private_hosts=True)
+    async for client in _make_engine(settings):
+        yield client
+
+
+async def test_chromium_session_lifecycle(
+    engine: EngineClient, fixture_site: str, tmp_path
+) -> None:
+    health = await engine.health()
+    assert "sessions" in health["capabilities"]
+    assert health["browser"]["found"] is True
+    assert health["sessions_open"] == 0
+
+    session = await engine.create_session()
+    session_id = session["session_id"]
+    assert session["engine"] == "chromium"
+    assert session["headless"] is True
+    assert session["stealth_compatibility_mode"] is False
+    assert session["browser"]["browser_version"]
+    assert Path_exists(session["browser"]["browser_path"])
+
+    listed = await engine.list_sessions()
+    assert [s["session_id"] for s in listed] == [session_id]
+
+    page = await engine.new_page(session_id)
+    assert page["page_id"] == "page-1"
+    assert page["url"] == "about:blank"
+
+    plain_ua = await engine.evaluate(session_id, "page-1", "navigator.userAgent")
+    assert "Chrome/" in plain_ua
+
+    nav = await engine.navigate(session_id, "page-1", f"{fixture_site}/")
+    assert nav["title"] == "Meridian Fixture"
+    assert nav["url"] == f"{fixture_site}/"
+    assert nav["elapsed_ms"] >= 0
+
+    assert await engine.evaluate(session_id, "page-1", "document.querySelector('h1').textContent") == "Hello Fixture"
+    assert await engine.evaluate(
+        session_id, "page-1", "({answer: window.__fixtureValue, items: [1, 2, 3]})"
+    ) == {"answer": 42, "items": [1, 2, 3]}
+    assert await engine.evaluate(session_id, "page-1", "document.title") == "Meridian Fixture"
+
+    with pytest.raises(EngineHTTPError) as excinfo:
+        await engine.evaluate(session_id, "page-1", "throw new Error('boom from fixture')")
+    assert excinfo.value.code == "browser_error"
+    assert "boom from fixture" in excinfo.value.message
+
+    # URL policy: non-http schemes, metadata addresses and credential URLs are refused.
+    for blocked in (
+        "file:///C:/Windows/win.ini",
+        "javascript:alert(1)",
+        "data:text/html,<h1>x</h1>",
+        "http://169.254.169.254/latest/meta-data/",
+        "https://user:secret@example.com/",
+    ):
+        with pytest.raises(EngineHTTPError) as blocked_exc:
+            await engine.navigate(session_id, "page-1", blocked)
+        assert blocked_exc.value.status_code == 400, blocked
+        assert blocked_exc.value.code == "invalid_url", blocked
+    # Page stayed on the fixture after refused navigations.
+    assert await engine.evaluate(session_id, "page-1", "location.pathname") == "/"
+
+    # DOM inspection (rendered HTML, selector-scoped, truncation, missing selector).
+    document = await engine.dom(session_id, "page-1")
+    assert document["truncated"] is False
+    assert document["selector"] is None
+    assert "<h1>Hello Fixture</h1>" in document["html"]
+    assert document["length"] == len(document["html"])
+    heading = await engine.dom(session_id, "page-1", selector="h1")
+    assert heading["html"] == "<h1>Hello Fixture</h1>"
+    assert heading["selector"] == "h1"
+    truncated = await engine.dom(session_id, "page-1", max_chars=20)
+    assert truncated["truncated"] is True
+    assert len(truncated["html"]) == 20
+    with pytest.raises(EngineHTTPError) as missing:
+        await engine.dom(session_id, "page-1", selector="#does-not-exist")
+    assert missing.value.status_code == 404
+    assert missing.value.code == "element_not_found"
+    with pytest.raises(EngineHTTPError) as zero:
+        await engine.dom(session_id, "page-1", max_chars=0)
+    assert zero.value.status_code == 400
+
+    # Accessibility tree from Chromium's real AX tree.
+    ax = await engine.accessibility(session_id, "page-1")
+    nodes = ax["tree"]["nodes"]
+    assert ax["tree"]["node_count"] == len(nodes) > 0
+    assert any(n["role"] == "heading" and n["name"] == "Hello Fixture" for n in nodes), nodes
+    assert any(n["role"] == "RootWebArea" and n["name"] == "Meridian Fixture" for n in nodes), nodes
+
+    # Screenshot: valid PNG saved to disk and inspected (signature + IHDR dimensions).
+    png = await engine.screenshot_png(session_id, "page-1")
+    assert png.startswith(PNG_MAGIC)
+    assert len(png) > 1000
+    shot_path = tmp_path / "fixture-screenshot.png"
+    shot_path.write_bytes(png)
+    saved = shot_path.read_bytes()
+    assert saved == png
+    width = int.from_bytes(saved[16:20], "big")
+    height = int.from_bytes(saved[20:24], "big")
+    assert (width, height) == (1440, 900)
+
+    second = await engine.new_page(session_id, url=f"{fixture_site}/second", wait_until="dom_content_loaded")
+    assert second["page_id"] == "page-2"
+    assert second["title"] == "Second Page"
+    await engine.close_page(session_id, "page-2")
+    with pytest.raises(EngineHTTPError) as page_exc:
+        await engine.get_page(session_id, "page-2")
+    assert page_exc.value.status_code == 404
+    assert page_exc.value.code == "page_not_found"
+
+    # SSE: subscribe, trigger a navigation, then close the session and expect the stream to end.
+    collected: list[dict] = []
+
+    async def drain() -> None:
+        async for event in engine.stream_events(session_id, idle_timeout=10):
+            collected.append(event)
+
+    drain_task = asyncio.create_task(drain())
+    await asyncio.sleep(0.4)
+    await engine.navigate(session_id, "page-1", f"{fixture_site}/second")
+    for _ in range(50):
+        if any(e.get("event") == "navigation.completed" for e in collected):
+            break
+        await asyncio.sleep(0.1)
+    assert any(
+        e.get("event") == "navigation.completed" and e.get("data", {}).get("title") == "Second Page"
+        for e in collected
+    ), collected
+
+    closed = await engine.close_session(session_id)
+    assert closed == {"closed": True, "session_id": session_id}
+    await asyncio.wait_for(drain_task, timeout=10)
+
+    with pytest.raises(EngineHTTPError) as gone:
+        await engine.get_session(session_id)
+    assert gone.value.status_code == 404
+    assert gone.value.code == "session_not_found"
+    assert await engine.list_sessions() == []
+    assert (await engine.health())["sessions_open"] == 0
+
+
+async def test_stealth_compatibility_mode_changes_only_the_user_agent(
+    engine: EngineClient, fixture_site: str
+) -> None:
+    plain = await engine.create_session()
+    plain_page = await engine.new_page(plain["session_id"], url=f"{fixture_site}/")
+    plain_ua = await engine.evaluate(plain["session_id"], plain_page["page_id"], "navigator.userAgent")
+    await engine.close_session(plain["session_id"])
+
+    stealth = await engine.create_session(stealth_compatibility_mode=True)
+    assert stealth["stealth_compatibility_mode"] is True
+    assert stealth["browser"]["stealth_compatibility_mode"] is True
+    page = await engine.new_page(stealth["session_id"], url=f"{fixture_site}/")
+    ua = await engine.evaluate(stealth["session_id"], page["page_id"], "navigator.userAgent")
+    webdriver = await engine.evaluate(stealth["session_id"], page["page_id"], "navigator.webdriver")
+    await engine.close_session(stealth["session_id"])
+
+    assert "Chrome/" in ua
+    assert "Headless" not in ua
+    assert ua != plain_ua
+    # Stealth Compatibility Mode is compatibility only: it does not hide automation.
+    assert webdriver is True
+
+
+async def test_supervisor_stop_closes_browser_sessions_gracefully(tmp_path, fixture_site: str) -> None:
+    settings = make_settings(tmp_path, engine_allow_private_hosts=True)
+    if not settings.resolved_engine_bin.is_file():
+        pytest.skip(f"engine binary not built at {settings.resolved_engine_bin}")
+    supervisor = EngineSupervisor(settings)
+    await supervisor.start()
+    try:
+        client = supervisor.build_client(default_timeout=30.0)
+        health = await client.health()
+        if not health.get("browser", {}).get("found"):
+            pytest.skip("no Chromium-based browser installed on this machine")
+        session = await client.create_session()
+        await client.new_page(session["session_id"], url=f"{fixture_site}/")
+        assert health["sessions_open"] == 0
+        await supervisor.stop()
+        # Graceful shutdown was used: the engine closed its browser session before exiting.
+        assert any("browser session closed on shutdown" in line for line in supervisor._recent_output)
+        assert supervisor.pid is None
+        state = await supervisor.health()
+        assert state["status"] == "unavailable"
+    finally:
+        await supervisor.stop()
+
+
+async def test_obscura_reports_unsupported_honestly(engine: EngineClient) -> None:
+    with pytest.raises(EngineHTTPError) as excinfo:
+        await engine.create_session(engine="obscura")
+    assert excinfo.value.status_code == 501
+    assert excinfo.value.code == "unsupported"
+    assert "Obscura" in excinfo.value.message
+
+
+def Path_exists(path: str | None) -> bool:  # noqa: N802 - tiny helper
+    from pathlib import Path
+
+    return bool(path) and Path(path).is_file()

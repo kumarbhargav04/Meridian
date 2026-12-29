@@ -403,4 +403,30 @@ Phase 1; default LLM model — confirm in Phase 3.
   process via environment only. The engine refuses to bind non-loopback addresses.
 - **Settings API:** `GET /api/settings` and `PATCH /api/settings/browser` persist the Stealth
   Compatibility Mode flag (default `false`) and write an audit-log entry on change. The engine
-  does not consume the flag yet (Phase 2).
+  consumes the flag as of Phase 2.
+
+## 12. Phase 2 implementation notes (engine)
+
+- **CDP client:** custom `cdp.rs` (tokio-tungstenite, request-id → oneshot map, broadcast events,
+  30 s call timeout, pending calls failed on close). No `chromiumoxide` dependency.
+- **Launch:** Chrome/Edge located via `MERIDIAN_CHROMIUM_PATH`, `CHROME_PATH` then standard
+  install paths; `--headless=new --remote-debugging-port=0 --user-data-dir=<temp>`; console
+  window suppressed on Windows; `DevToolsActivePort` read from the profile directory.
+- **Pages:** `Target.createTarget` + `Target.attachToTarget(flatten)`; `Page.enable`,
+  `Runtime.enable`; `Emulation.setDeviceMetricsOverride` 1440×900. Page ids are `page-N`.
+- **Waiting:** `document.readyState` polling for `dom_content_loaded`/`load`; `network_idle`
+  adds a 600 ms quiet period on `performance.getEntriesByType('resource').length` (≤ 6 s extra).
+- **URL policy:** http/https only, no URL credentials, private/loopback/link-local/metadata
+  targets blocked unless the engine process was started with `MERIDIAN_ENGINE_ALLOW_PRIVATE_HOSTS`
+  (test fixtures only; metadata stays blocked). Enforced before every navigation.
+- **Stealth Compatibility Mode:** compatibility only — regular desktop UA override; never hides
+  `navigator.webdriver`, never bypasses CAPTCHA/bot detection/rate limits.
+- **Obscura:** not installed; adapter returns typed `Unsupported` (HTTP 501). Chromium is the
+  supported engine.
+- **Engine API surface:** `GET /v1/health`, `POST /v1/shutdown`, `GET|POST /v1/sessions`,
+  `GET|DELETE /v1/sessions/{id}`, `GET /v1/sessions/{id}/events` (SSE),
+  `POST /v1/sessions/{id}/pages`, `GET|DELETE /v1/sessions/{id}/pages/{pid}`,
+  `POST .../navigate|evaluate|dom|accessibility|screenshot`.
+- **Lifecycle:** supervisor stops via authenticated `/v1/shutdown`; engine emits
+  `session.closed` to end SSE streams, closes sessions/browsers, and exits; main calls
+  `shutdown_all` once after the HTTP server returns.
