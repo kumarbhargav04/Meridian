@@ -1,0 +1,19 @@
+[package]
+name = "meridian-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Local HTTP service exposing the Meridian browser engine to the Python layer"
+
+[dependencies]
+axum = "0.8"
+serde = { workspace = true }
+serde_json = { workspace = true }
+subtle = "2"
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }

@@ -1,0 +1,13 @@
+[package]
+name = "meridian-browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "BrowserEngine abstraction and browser implementations for Meridian"
+
+[dependencies]
+serde = { workspace = true }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = { workspace = true }

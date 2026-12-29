@@ -1,0 +1,91 @@
+"""Application configuration loaded from environment variables and `.env`.
+
+Secrets are read from the environment (or a git-ignored `.env` file) only. They are
+never persisted in the database and never returned by any API endpoint.
+"""
+
+from __future__ import annotations
+
+import sys
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# backend/meridian/core/config.py -> parents[3] == repository root
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _default_engine_bin() -> Path:
+    name = "meridian-engine.exe" if sys.platform == "win32" else "meridian-engine"
+    return REPO_ROOT / "engine" / "target" / "debug" / name
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(REPO_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # --- Application ---
+    app_name: str = "Meridian"
+    app_version: str = "0.1.0"
+    app_env: str = "development"
+    log_level: str = "INFO"
+
+    # --- HTTP server ---
+    backend_host: str = "127.0.0.1"
+    backend_port: int = Field(default=8000, ge=1, le=65535)
+    frontend_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    # --- Storage ---
+    data_dir: Path = REPO_ROOT / "data"
+    database_url: str | None = None
+
+    # --- Rust engine ---
+    engine_host: str = "127.0.0.1"
+    engine_port: int = Field(default=0, ge=0, le=65535)
+    engine_bin: Path | None = None
+    engine_autostart: bool = True
+    engine_start_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+
+    # --- NVIDIA NIM ---
+    nvidia_api_key: SecretStr | None = None
+    nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
+    nvidia_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    nvidia_model_fallbacks: str = ""
+    nvidia_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+
+    @property
+    def origins(self) -> list[str]:
+        return [o.strip() for o in self.frontend_origins.split(",") if o.strip()]
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "meridian.db"
+
+    @property
+    def sqlalchemy_url(self) -> str:
+        if self.database_url:
+            return self.database_url
+        return f"sqlite:///{self.db_path.as_posix()}"
+
+    @property
+    def resolved_engine_bin(self) -> Path:
+        return self.engine_bin if self.engine_bin is not None else _default_engine_bin()
+
+    @property
+    def nvidia_configured(self) -> bool:
+        return bool(self.nvidia_api_key and self.nvidia_api_key.get_secret_value().strip())
+
+    @property
+    def nvidia_fallbacks(self) -> list[str]:
+        return [m.strip() for m in self.nvidia_model_fallbacks.split(",") if m.strip()]
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
