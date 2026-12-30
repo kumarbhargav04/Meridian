@@ -74,6 +74,7 @@ explicitly and never reported as passed.
 
 ### Phase 4 — Browser Interaction
 - [ ] Engine actions: click, type, scroll, wait_for element, form helpers, pagination helper, navigation failure handling, select/press key where needed.
+- [ ] Low-RAM browser optimizations inspired by MIT-licensed `context-dot-dev/blood-browser` (evaluated for design ideas only, not replacing Chromium): lean HTML-to-Markdown/structured extraction in Rust, optional blocking of non-essential assets in read-only mode, and bounded page/session lifecycle cleanup.
 - [ ] Action validation + policy gate (allow-list, argument schemas, risk class) in Python before engine calls.
 - [ ] Visible execution events for each action/outcome; live browser view shows real screenshot/URL.
 - [ ] Human approval flow blocks consequential actions until approved; rejection prevents execution.
@@ -99,7 +100,7 @@ explicitly and never reported as passed.
 - [ ] Independent review done; report + status updated.
 
 ### Phase 7 — Voice
-- [ ] STT evaluation for English (Moonshine), Telugu/Tenglish (faster-whisper fallback), Silero VAD — with real audio tests and documented results (unsupported → documented).
+- [ ] STT evaluation with **Telegram TinyASR** (`dkaraush/tinyasr` + `TelegramMessenger/TinyASR`, Apache 2.0, Rust + bundled Silero VAD) as the primary English/Telugu candidate, benchmarked alongside Moonshine Voice and `faster-whisper` (Tenglish/code-switching fallback) — with real audio tests (90-utterance EN/TE/Tenglish set) and documented results (unsupported → documented).
 - [ ] Push-to-talk and live-streaming sessions over WebSocket with live transcript and listening status UI.
 - [ ] TTS: English (Moonshine TTS) and Telugu (Piper Telugu candidate) + Tenglish language-aware segmentation; licence notes recorded.
 - [ ] Interruption, mute, stop, cancel; unclear speech handled safely; no raw audio stored by default; remote processing disclosed if any.
