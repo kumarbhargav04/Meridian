@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     nvidia_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
     nvidia_max_attempts: int = Field(default=3, ge=1, le=6)
     nvidia_backoff_base_seconds: float = Field(default=0.5, ge=0.0, le=10.0)
+    # Client-side sliding-window throttle; 30 keeps headroom below 32-40 RPM limits. 0 disables.
+    nvidia_requests_per_minute: int = Field(default=30, ge=0, le=600)
 
     # --- Task orchestration ---
     task_max_concurrent: int = Field(default=2, ge=1, le=8)

@@ -28,6 +28,7 @@ from meridian.ai.errors import (
     LLMTimeoutError,
 )
 from meridian.ai.json_utils import LLMResponseFormatError, parse_model
+from meridian.ai.rate_limiter import AsyncRateLimiter
 from meridian.core.config import Settings
 from meridian.core.logging import get_logger, log_extra
 from meridian.core.redaction import redact
@@ -64,11 +65,16 @@ class NimClient:
         transport: httpx.AsyncBaseTransport | None = None,
         on_call: CallLogger | None = None,
         sleep: Sleeper | None = None,
+        rate_limiter: AsyncRateLimiter | None = None,
     ) -> None:
         self._settings = settings
         self._transport = transport
         self._on_call = on_call
         self._sleep: Sleeper = sleep or asyncio.sleep
+        self._rate_limiter = rate_limiter or AsyncRateLimiter(
+            settings.nvidia_requests_per_minute,
+            sleep=self._sleep,
+        )
 
     @property
     def configured(self) -> bool:
@@ -141,6 +147,7 @@ class NimClient:
                     "stream": False,
                 }
                 retry_after: float | None = None
+                await self._rate_limiter.acquire()
                 try:
                     async with httpx.AsyncClient(
                         timeout=timeout or self._settings.nvidia_timeout_seconds,
