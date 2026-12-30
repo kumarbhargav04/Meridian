@@ -38,3 +38,7 @@ Thumbs.db
 
 # Stray cargo target dir at repo root (engine builds go to engine/target)
 /target/
+
+# Hermes local files (keep README.md tracked)
+.hermes/*
+!.hermes/README.md
