@@ -72,3 +72,13 @@ Each phase report ends with a `BLOCKED / NOT TESTED` table listing anything not 
   deterministic tests. Clearly test-only.
 - Recorded real API responses stored under `backend/tests/fixtures/recorded/` for adapter tests.
 - Audio clips for voice tests (short English/Telugu/Tenglish phrases) created/collected in Phase 7.
+
+## 7. Phase 3 test notes (implemented)
+- LLM tests use `tests/fakes.py::NimStub` via `httpx.MockTransport` (per-purpose scripted
+  responses/failures); timeout is additionally tested against a real local slow HTTP server.
+- Graph tests use `FakeBrowser` with a real `AsyncSqliteSaver`; integration tests use the real
+  Rust engine + real headless Chrome + local fixture HTTP server with the stub NIM.
+- Live NIM test (`tests/test_live_nim.py`, marker `live`) is skipped with an explicit `BLOCKED:
+  NVIDIA_API_KEY not configured` message when no key is present.
+- API tests cover idempotency, SSE replay pagination (>500 events), live stream, pause/resume,
+  cancel, retry, approvals, concurrency limit and restart recovery.

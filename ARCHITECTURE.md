@@ -430,3 +430,40 @@ Phase 1; default LLM model — confirm in Phase 3.
 - **Lifecycle:** supervisor stops via authenticated `/v1/shutdown`; engine emits
   `session.closed` to end SSE streams, closes sessions/browsers, and exits; main calls
   `shutdown_all` once after the HTTP server returns.
+
+## 13. Phase 3 implementation notes (Python intelligence layer)
+
+- **Modules:** `meridian/ai/` (`nim_client.py`, `schemas.py`, `prompts.py`, `json_utils.py`,
+  `errors.py`), `meridian/agents/` (`state.py`, `control.py`, `graph.py`), `meridian/tasks/`
+  (`repository.py`, `events.py`, `runner.py`), `meridian/api/routes_tasks.py`.
+- **Task lifecycle:** `created → queued → running ↔ paused / awaiting_approval → completed |
+  failed | cancelled`. Commands never run work in a request; `TaskRunner` schedules background
+  asyncio workers bounded by a semaphore (`TASK_MAX_CONCURRENT`, default 2). Workers use a fresh
+  compiled graph per run with a shared `AsyncSqliteSaver` (`data/checkpoints.sqlite`,
+  `thread_id = task_id`, `recursion_limit = 120`).
+- **Graph:** 12 nodes (`intent`, `planning`, `risk_assessment`, `approval`, `website_selection`,
+  `observation`, `extraction`, `verification`, `validation`, `recovery`, `report`, `completion`).
+  Node wrapper enforces `TASK_NODE_TIMEOUT_SECONDS`, emits `node.started`/`node.completed`/
+  `node.failed` and checks pause/cancel at every boundary (`TaskPaused` / `CancelledError`).
+- **Verification:** deterministic evidence-first: normalized quote (≥ 12 chars) must be a verbatim
+  substring of the fetched page text; extraction forces `source_url` to the fetched page; the LLM
+  never assigns verification status. Completed only with ≥ 1 verified claim, else failed (report
+  still saved).
+- **Approvals:** `interrupt()` inside the `approval` node; the API records the decision in the
+  `approvals` table and resumes with `Command(resume=...)`. On re-run the node reads the decided
+  DB row (source of truth); if still pending it fails closed with a `system` rejection.
+- **Prompt-injection separation:** static system prompts include `CHANNEL_RULE`; untrusted text is
+  wrapped in `<untrusted_content source="…">` with case/whitespace-tolerant delimiter defanging;
+  the extract prompt places task text, URL, title and page text inside one untrusted envelope.
+- **LLM client:** `NimClient` (httpx) retries 429/5xx/network errors with exponential backoff
+  (cap 5 s, `Retry-After` honoured); no retry on timeout; 401/403 stops; explicit-only
+  `NVIDIA_MODEL_FALLBACKS`; `complete_json` does one repair call; `llm_calls` stores metadata only.
+- **Events/SSE:** `task_events` append-only with locked `seq = max+1` and redacted payloads;
+  in-process `TaskEventHub` for live SSE; stream replays persisted events after `after_seq`/
+  `Last-Event-ID` in 500-event pages, dedupes by `seq`, heartbeats every 15 s and ends on terminal
+  events. Single backend process only.
+- **Restart behavior:** `mark_interrupted_tasks_paused` converts leftover queued/running tasks to
+  `paused` (`interrupted_by_restart`); resume is manual from the checkpoint. Approval-waiting
+  tasks survive restart because the decision is in the DB and the graph checkpoints the interrupt.
+- **Database:** migration `0002_phase3` adds `tasks.result_json`, `plans`, `llm_calls`, `approvals`,
+  `visited_pages`. Checkpoints live in a separate `data/checkpoints.sqlite`.

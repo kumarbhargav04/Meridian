@@ -11,6 +11,9 @@ dependencies = [
     "SQLAlchemy>=2.0",
     "alembic>=1.13",
     "httpx>=0.27",
+    "langgraph>=1.0",
+    "langgraph-checkpoint-sqlite>=3.0",
+    "aiosqlite>=0.20",
 ]
 
 [project.optional-dependencies]
@@ -25,6 +28,7 @@ asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 markers = [
     "integration: launches the real Rust engine and a real Chromium browser (skipped if unavailable)",
+    "live: calls the real NVIDIA NIM API (requires NVIDIA_API_KEY; skipped otherwise)",
 ]
 pythonpath = ["."]
 addopts = "-q"

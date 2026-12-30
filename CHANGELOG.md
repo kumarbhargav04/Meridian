@@ -2,6 +2,33 @@
 
 All notable changes per phase. Dates are UTC+5:30 local session dates.
 
+## [Phase 3] — 2026-12-30 — Python Intelligence Layer
+### Added
+- Task API: create (idempotency + `auto_start`), list/get, start/pause/resume/cancel/retry/delete,
+  events/plan/pages/llm-calls/approvals, approval decision, SSE stream with paginated replay,
+  `Last-Event-ID`, keep-alive and terminal close; DB migration `0002_phase3` (`plans`, `llm_calls`,
+  `approvals`, `visited_pages`, `tasks.result_json`).
+- NVIDIA NIM client: env config, timeout, 429/5xx/network retry+backoff (cap, `Retry-After`),
+  explicit-only fallback, JSON extraction/repair, strict Pydantic validation with one repair retry,
+  metadata-only `llm_calls` (no prompts/completions/secrets) and key redaction.
+- LangGraph pipeline (12 nodes, bounded steps/timeouts/sites/recovery) with SQLite checkpointer
+  (`data/checkpoints.sqlite`), `interrupt()` approval gate, pause/resume, deterministic
+  evidence-first verification and report generation; prompt-injection envelope separation.
+- `TaskRunner`: background queue with concurrency semaphore, pause/resume/cancel/retry, restart
+  recovery (`interrupted_by_restart` → paused, manual resume), in-process event hub.
+- 79 new backend tests (NIM 29, prompts/schemas 10, graph 20, API 18, real-browser integration 2,
+  live NIM skip) + `tests/fakes.py`.
+### Fixed
+- Recovery exhausted reason, SSE >500-event replay gap, transient 409 during worker cleanup,
+  approval fail-closed (resume payload cannot approve), extract prompt envelope, tolerant
+  delimiter defanging, empty model-list crash, event seq race, CORS headers, escape warning.
+### Docs
+- `docs/PHASE_3_REPORT.md`, status, changelog, architecture §13, security/test plan notes,
+  `.env.example`, `docs/PHASE_PLAN.md` Phase 3 checkboxes.
+### Known limitations / blocked
+- Live NIM call **BLOCKED** (no `NVIDIA_API_KEY`); site discovery LLM-proposed (no search);
+  serial observation; page text truncated (8000 chars default); manual resume after restart.
+
 ## [Phase 2] — 2026-12-29 — Rust Browser Engine
 ### Added
 - `BrowserEngine` trait + `ChromiumCdpEngine` (real Chrome/Edge via CDP, temp profile, 1440×900

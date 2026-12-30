@@ -5,7 +5,7 @@ import { StatusPill, toneForStatus } from '../components/StatusPill';
 const phaseRoadmap = [
   { phase: 'Phase 1', name: 'Application foundation', state: 'Complete' },
   { phase: 'Phase 2', name: 'Rust browser engine', state: 'Complete' },
-  { phase: 'Phase 3', name: 'Python intelligence layer', state: 'Planned' },
+  { phase: 'Phase 3', name: 'Python intelligence layer', state: 'Complete' },
   { phase: 'Phase 4', name: 'Browser interaction', state: 'Planned' },
   { phase: 'Phase 5', name: 'Multi-website research', state: 'Planned' },
   { phase: 'Phase 6', name: 'Extraction & verification', state: 'Planned' },
@@ -105,8 +105,9 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
         <article className="card">
           <h2>Start a task</h2>
           <p className="muted">
-            Natural-language tasks are enabled in Phase 3–4, once planning and browser interaction are
-            verified. Until then the New Task page stays an honest roadmap placeholder.
+            The task planner and evidence-verified research pipeline are live in the backend
+            (<code>/api/tasks</code>). The New Task screen stays an honest roadmap placeholder until the
+            live task views are built in the next phases.
           </p>
           <div className="button-row">
             <button type="button" className="btn btn-primary" onClick={() => onNavigate('new-task')}>

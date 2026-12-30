@@ -13,12 +13,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from meridian.api import routes_health, routes_settings
+from meridian.api import routes_health, routes_settings, routes_tasks
 from meridian.core.config import REPO_ROOT, Settings, get_settings
 from meridian.core.logging import configure_logging, get_logger, log_context, log_extra
 from meridian.core.redaction import redact
 from meridian.db.session import build_engine, build_session_factory, run_migrations
 from meridian.engine_client.process import EngineStartError, EngineSupervisor
+from meridian.tasks.runner import TaskRunner
 
 logger = get_logger("meridian.http")
 
@@ -41,7 +42,18 @@ def _apply_security_headers(response, path: str) -> None:  # type: ignore[no-unt
         response.headers.setdefault("Content-Security-Policy", SPA_CSP)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    nim_transport: object | None = None,
+    browser_provider: object | None = None,
+) -> FastAPI:
+    """Build the FastAPI app.
+
+    `nim_transport` and `browser_provider` are test-only hooks injected into the task
+    runner: an `httpx.AsyncBaseTransport` for deterministic NIM stub responses, and an
+    engine-client stand-in for API flow tests that do not need to launch Chrome.
+    """
     settings = settings or get_settings()
     configure_logging(settings.log_level)
     frontend_dist = REPO_ROOT / "frontend" / "dist"
@@ -62,6 +74,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except EngineStartError as exc:
             # Stay up in degraded mode and report the real reason via /api/health.
             logger.error("engine_start_failed", extra=log_extra(error=redact(str(exc))))
+
+        runner = TaskRunner(
+            settings,
+            app.state.session_factory,
+            supervisor,
+            nim_transport=nim_transport,
+            browser_provider=browser_provider,
+        )
+        app.state.tasks = runner
+        await runner.start()
         logger.info(
             "backend_started",
             extra=log_extra(env=settings.app_env, port=settings.backend_port, data_dir=str(settings.data_dir)),
@@ -69,6 +91,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            try:
+                await runner.stop()
+            except Exception:  # noqa: BLE001 - shutdown must still stop the engine/db
+                logger.exception("task_runner_stop_failed")
             await supervisor.stop()
             db_engine.dispose()
             logger.info("backend_stopped")
@@ -86,7 +112,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_origins=settings.origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "X-Correlation-ID"],
+        allow_headers=["Content-Type", "X-Correlation-ID", "Idempotency-Key", "Last-Event-ID"],
         expose_headers=["X-Correlation-ID"],
     )
 
@@ -121,6 +147,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(routes_health.router, prefix="/api")
     app.include_router(routes_settings.router, prefix="/api")
+    app.include_router(routes_tasks.router, prefix="/api")
 
     @app.get("/api", include_in_schema=False)
     async def api_root() -> dict[str, str]:

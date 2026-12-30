@@ -61,6 +61,15 @@ class Settings(BaseSettings):
     nvidia_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
     nvidia_model_fallbacks: str = ""
     nvidia_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+    nvidia_max_attempts: int = Field(default=3, ge=1, le=6)
+    nvidia_backoff_base_seconds: float = Field(default=0.5, ge=0.0, le=10.0)
+
+    # --- Task orchestration ---
+    task_max_concurrent: int = Field(default=2, ge=1, le=8)
+    task_max_sites: int = Field(default=3, ge=1, le=6)
+    task_max_recovery_attempts: int = Field(default=1, ge=0, le=3)
+    task_page_text_limit: int = Field(default=8000, ge=1000, le=30000)
+    task_node_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
 
     @property
     def origins(self) -> list[str]:

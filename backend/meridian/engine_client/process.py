@@ -222,6 +222,8 @@ class EngineSupervisor:
             "service": data.get("service"),
             "uptime_seconds": data.get("uptime_seconds"),
             "capabilities": data.get("capabilities", []),
+            "sessions_open": data.get("sessions_open"),
+            "browser": data.get("browser", {}),
             "url": self._url,
             "pid": self.pid,
         }

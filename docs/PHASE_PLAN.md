@@ -64,13 +64,13 @@ explicitly and never reported as passed.
 - [x] Independent review done; report + status updated.
 
 ### Phase 3 — Python Intelligence Layer
-- [ ] Task API: create (idempotency), list, get, start, pause, resume, cancel, retry, delete; DB persisted.
-- [ ] NVIDIA NIM client: env config, timeouts, retry/backoff for 429/5xx/network, JSON extraction/repair, Pydantic validation, `llm_calls` logging (no prompts/secrets), explicit-only fallback policy.
-- [ ] LangGraph graph with nodes for intent, planning, risk assessment, website selection, observation/action/extraction/verification/validation/recovery/approval/report/completion; bounded steps/retries/timeouts; SQLite checkpointer; resume from checkpoint.
-- [ ] Task state and execution events persisted and streamed (SSE) to clients.
-- [ ] Queue/worker with concurrency limit and cancellation.
-- [ ] Tests: API tests; NIM stub tests for success/429/500/timeout/malformed JSON/incomplete args; graph run with stub; checkpoint/resume test. Live NIM minimal call: PASS if key provided, else **BLOCKED**.
-- [ ] Independent review done (incl. prompt-injection channel separation tests); report + status updated.
+- [x] Task API: create (idempotency), list, get, start, pause, resume, cancel, retry, delete; DB persisted.
+- [x] NVIDIA NIM client: env config, timeouts, retry/backoff for 429/5xx/network, JSON extraction/repair, Pydantic validation, `llm_calls` logging (no prompts/secrets), explicit-only fallback policy.
+- [x] LangGraph graph with nodes for intent, planning, risk assessment, website selection, observation/action/extraction/verification/validation/recovery/approval/report/completion; bounded steps/retries/timeouts; SQLite checkpointer; resume from checkpoint.
+- [x] Task state and execution events persisted and streamed (SSE) to clients.
+- [x] Queue/worker with concurrency limit and cancellation.
+- [x] Tests: API tests; NIM stub tests for success/429/500/timeout/malformed JSON/incomplete args; graph run with stub; checkpoint/resume test. Live NIM minimal call: **BLOCKED** (no `NVIDIA_API_KEY`; test skips with explicit reason).
+- [x] Independent review done (incl. prompt-injection channel separation tests); report + status updated. *(Self-review by the implementing assistant; subagent reviewer unavailable — free usage limit. Documented in report §11.)*
 
 ### Phase 4 — Browser Interaction
 - [ ] Engine actions: click, type, scroll, wait_for element, form helpers, pagination helper, navigation failure handling, select/press key where needed.

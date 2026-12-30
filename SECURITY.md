@@ -121,6 +121,10 @@ will happen, where, and with what data.
 - Phase 2: engine rejects requests without valid token; URL policy blocks `file://`, private IPs,
   `javascript:`; engine bound to 127.0.0.1.
 - Phase 3: prompt-injection unit tests; redaction tests; NIM key never logged/returned.
+  **Verified 2026-12-30:** `<untrusted_content>` channel separation tests (incl. extract
+  question/URL/title/text envelope), delimiter defang tests, key-redaction test, `llm_calls`
+  metadata-only columns, approval fail-closed test (resume payload cannot approve), URL policy
+  tests, audit logs on task/approval commands. Live NIM key behaviour NOT TESTED (no key).
 - Phase 4: consequential click/submit requires approval; rejection prevents action.
 - Phase 5: adapters respect access restrictions; no bypass logic.
 - Phase 6: evidence cannot be "verified" by model assertion alone; injection in page content
