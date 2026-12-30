@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 
 pub use chromium::ChromiumCdpEngine;
 pub use engine::{
-    unique_id, BrowserEngine, EngineCapabilities, NavigationResult, PageInfo, WaitUntil,
+    unique_id, ActionResult, BrowserAction, BrowserEngine, EngineCapabilities, FormField,
+    NavigationResult, PageInfo, ScrollDirection, WaitState, WaitUntil,
 };
 pub use obscura::ObscuraEngine;
 
@@ -93,6 +94,10 @@ pub enum EngineError {
     Unsupported(String),
     #[error("navigation failed: {0}")]
     Navigation(String),
+    #[error("element not found: {0}")]
+    ElementNotFound(String),
+    #[error("action failed: {0}")]
+    ActionFailed(String),
     #[error("operation timed out: {0}")]
     Timeout(String),
     #[error("browser error: {0}")]

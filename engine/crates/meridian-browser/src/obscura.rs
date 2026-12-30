@@ -15,7 +15,10 @@
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::engine::{BrowserEngine, EngineCapabilities, NavigationResult, PageInfo, WaitUntil};
+use crate::engine::{
+    ActionResult, BrowserAction, BrowserEngine, EngineCapabilities, NavigationResult, PageInfo,
+    WaitUntil,
+};
 use crate::{EngineError, EngineKind, LaunchConfig};
 
 pub struct ObscuraEngine {
@@ -113,6 +116,14 @@ impl BrowserEngine for ObscuraEngine {
     }
 
     async fn screenshot(&mut self, _page_id: &str) -> Result<Vec<u8>, EngineError> {
+        Err(Self::unsupported())
+    }
+
+    async fn perform_action(
+        &mut self,
+        _page_id: &str,
+        _action: BrowserAction,
+    ) -> Result<ActionResult, EngineError> {
         Err(Self::unsupported())
     }
 

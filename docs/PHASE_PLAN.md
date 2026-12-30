@@ -13,7 +13,7 @@ explicitly and never reported as passed.
 | 1 | Application Foundation | Tue 2026-12-29 | Install Rust toolchain; git init + user config; create structure; Node/npm via `cmd /c npm` |
 | 2 | Rust Browser Engine | Wed 2026-12-30 | Phase 1; Chrome/Edge present; Obscura evaluation may be blocked (network/binary/build time) |
 | 3 | Python Intelligence Layer | Thu 2026-12-31 | Phase 1–2; **NVIDIA_API_KEY** for live tests (else stub tests + live BLOCKED) |
-| 4 | Browser Interaction | Fri 2027-01-01 | Phase 2–3 |
+| 4 | Browser Interaction | Fri 2027-01-01 (completed 2026-12-30) | Phase 2–3 |
 | 5 | Multi-Website Research | Sat 2027-01-02 | Phase 4; some sites may be gated (reported unavailable) |
 | 6 | Extraction & Verification | Sun 2027-01-03 | Phase 3–5 |
 | 7 | Voice | Mon 2027-01-04 | Phase 3; audio models download; ffmpeg may be needed; Telugu model support must be tested |
@@ -73,14 +73,14 @@ explicitly and never reported as passed.
 - [x] Independent review done (incl. prompt-injection channel separation tests); report + status updated. *(Self-review by the implementing assistant; subagent reviewer unavailable — free usage limit. Documented in report §11.)*
 
 ### Phase 4 — Browser Interaction
-- [ ] Engine actions: click, type, scroll, wait_for element, form helpers, pagination helper, navigation failure handling, select/press key where needed.
+- [x] Engine actions: click, type, scroll, wait_for element, form helpers, pagination helper, navigation failure handling, select/press key where needed.
 - [ ] Low-RAM browser optimizations inspired by MIT-licensed `context-dot-dev/blood-browser` (evaluated for design ideas only, not replacing Chromium): lean HTML-to-Markdown/structured extraction in Rust, optional blocking of non-essential assets in read-only mode, and bounded page/session lifecycle cleanup.
-- [ ] Action validation + policy gate (allow-list, argument schemas, risk class) in Python before engine calls.
-- [ ] Visible execution events for each action/outcome; live browser view shows real screenshot/URL.
-- [ ] Human approval flow blocks consequential actions until approved; rejection prevents execution.
-- [ ] CAPTCHA/challenge detection → checkpoint, pause, notify, visible browser for manual intervention, re-check, resume/unavailable.
-- [ ] Integration tests on local fixture site (click, type, scroll, wait, form, pagination, failure, cancel mid-action) pass with real Chromium.
-- [ ] Independent review done; report + status updated.
+- [x] Action validation + policy gate (allow-list, argument schemas, risk class) in Python before engine calls.
+- [x] Visible execution events for each action/outcome; live browser view shows real screenshot/URL.
+- [x] Human approval flow blocks consequential actions until approved; rejection prevents execution.
+- [x] CAPTCHA/challenge detection → checkpoint, pause, notify, visible browser for manual intervention, re-check, resume/unavailable.
+- [x] Integration tests on local fixture site (click, type, scroll, wait, form, pagination, failure, cancel mid-action) pass with real Chromium.
+- [x] Independent review done; report + status updated.
 
 ### Phase 5 — Multi-Website Research
 - [ ] Shared normalized research result model (source, url, title, snippet, content, retrieved_at, adapter, evidence).

@@ -66,6 +66,302 @@ pub struct NavigationResult {
     pub wait_until: WaitUntil,
 }
 
+/// Scroll direction for the `scroll` action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScrollDirection {
+    Up,
+    Down,
+    Top,
+    Bottom,
+}
+
+/// Element state to wait for in the `wait_for` action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitState {
+    Visible,
+    Attached,
+    Hidden,
+    Detached,
+}
+
+/// A single text field used by the form helpers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormField {
+    pub selector: String,
+    pub text: String,
+}
+
+/// Typed browser interaction request (Phase 4).
+///
+/// Every action is validated again by the Python policy gate before it reaches the
+/// engine; the engine itself enforces structural limits and never returns typed text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BrowserAction {
+    Click {
+        selector: String,
+    },
+    Type {
+        selector: String,
+        text: String,
+        #[serde(default)]
+        clear: Option<bool>,
+    },
+    Scroll {
+        #[serde(default)]
+        direction: Option<ScrollDirection>,
+        #[serde(default)]
+        amount: Option<u32>,
+    },
+    WaitFor {
+        selector: String,
+        #[serde(default)]
+        state: Option<WaitState>,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
+    },
+    Select {
+        selector: String,
+        #[serde(default)]
+        value: Option<String>,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        index: Option<u32>,
+    },
+    PressKey {
+        key: String,
+        #[serde(default)]
+        selector: Option<String>,
+    },
+    FillForm {
+        fields: Vec<FormField>,
+    },
+    SubmitForm {
+        selector: String,
+        #[serde(default)]
+        fields: Option<Vec<FormField>>,
+    },
+    Paginate {
+        #[serde(default)]
+        selector: Option<String>,
+    },
+}
+
+pub const MAX_SELECTOR_CHARS: usize = 400;
+pub const MAX_TYPE_CHARS: usize = 10_000;
+pub const MAX_FORM_FIELDS: usize = 50;
+pub const MAX_WAIT_TIMEOUT_MS: u64 = 30_000;
+pub const MAX_SCROLL_AMOUNT: u32 = 20_000;
+
+/// Keys accepted by the `press_key` action.
+pub const ALLOWED_KEYS: [&str; 18] = [
+    "Enter",
+    "Tab",
+    "Escape",
+    "Backspace",
+    "Delete",
+    "Space",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "a",
+    "b",
+    "c",
+    "d",
+];
+
+fn validate_selector(selector: &str) -> Result<(), EngineError> {
+    if selector.chars().any(|c| c.is_control() || c == '\0') {
+        return Err(EngineError::InvalidConfiguration(
+            "selector contains control characters".into(),
+        ));
+    }
+    let trimmed = selector.trim();
+    if trimmed.is_empty() {
+        return Err(EngineError::InvalidConfiguration(
+            "selector must not be empty".into(),
+        ));
+    }
+    if trimmed.chars().count() > MAX_SELECTOR_CHARS {
+        return Err(EngineError::InvalidConfiguration(format!(
+            "selector exceeds {MAX_SELECTOR_CHARS} characters"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_fields(fields: &[FormField]) -> Result<(), EngineError> {
+    if fields.is_empty() {
+        return Err(EngineError::InvalidConfiguration(
+            "fields must contain at least one field".into(),
+        ));
+    }
+    if fields.len() > MAX_FORM_FIELDS {
+        return Err(EngineError::InvalidConfiguration(format!(
+            "at most {MAX_FORM_FIELDS} fields are allowed"
+        )));
+    }
+    for field in fields {
+        validate_selector(&field.selector)?;
+        if field.text.chars().count() > MAX_TYPE_CHARS {
+            return Err(EngineError::InvalidConfiguration(format!(
+                "field text exceeds {MAX_TYPE_CHARS} characters"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Returns true for keys accepted by the engine (named keys or single printable ASCII char).
+pub fn is_allowed_key(key: &str) -> bool {
+    if key.chars().count() == 1 {
+        return key.chars().all(|c| c.is_ascii_graphic() || c == ' ');
+    }
+    matches!(
+        key,
+        "Enter"
+            | "Tab"
+            | "Escape"
+            | "Backspace"
+            | "Delete"
+            | "Space"
+            | "ArrowUp"
+            | "ArrowDown"
+            | "ArrowLeft"
+            | "ArrowRight"
+            | "Home"
+            | "End"
+            | "PageUp"
+            | "PageDown"
+    )
+}
+
+impl BrowserAction {
+    /// Stable action name without argument values (safe for logs/events).
+    pub fn name(&self) -> &'static str {
+        match self {
+            BrowserAction::Click { .. } => "click",
+            BrowserAction::Type { .. } => "type",
+            BrowserAction::Scroll { .. } => "scroll",
+            BrowserAction::WaitFor { .. } => "wait_for",
+            BrowserAction::Select { .. } => "select",
+            BrowserAction::PressKey { .. } => "press_key",
+            BrowserAction::FillForm { .. } => "fill_form",
+            BrowserAction::SubmitForm { .. } => "submit_form",
+            BrowserAction::Paginate { .. } => "paginate",
+        }
+    }
+
+    /// Structural limits enforced by the engine (the Python policy gate runs first).
+    pub fn validate(&self) -> Result<(), EngineError> {
+        match self {
+            BrowserAction::Click { selector } => validate_selector(selector),
+            BrowserAction::Type {
+                selector,
+                text,
+                clear: _,
+            } => {
+                validate_selector(selector)?;
+                if text.chars().count() > MAX_TYPE_CHARS {
+                    return Err(EngineError::InvalidConfiguration(format!(
+                        "text exceeds {MAX_TYPE_CHARS} characters"
+                    )));
+                }
+                Ok(())
+            }
+            BrowserAction::Scroll {
+                direction: _,
+                amount,
+            } => {
+                if let Some(amount) = amount {
+                    if *amount == 0 || *amount > MAX_SCROLL_AMOUNT {
+                        return Err(EngineError::InvalidConfiguration(format!(
+                            "scroll amount must be between 1 and {MAX_SCROLL_AMOUNT}"
+                        )));
+                    }
+                }
+                Ok(())
+            }
+            BrowserAction::WaitFor {
+                selector,
+                state: _,
+                timeout_ms,
+            } => {
+                validate_selector(selector)?;
+                if let Some(timeout) = timeout_ms {
+                    if *timeout == 0 || *timeout > MAX_WAIT_TIMEOUT_MS {
+                        return Err(EngineError::InvalidConfiguration(format!(
+                            "timeout_ms must be between 1 and {MAX_WAIT_TIMEOUT_MS}"
+                        )));
+                    }
+                }
+                Ok(())
+            }
+            BrowserAction::Select {
+                selector,
+                value,
+                label,
+                index,
+            } => {
+                validate_selector(selector)?;
+                let choices = usize::from(value.is_some())
+                    + usize::from(label.is_some())
+                    + usize::from(index.is_some());
+                if choices != 1 {
+                    return Err(EngineError::InvalidConfiguration(
+                        "select requires exactly one of value, label or index".into(),
+                    ));
+                }
+                Ok(())
+            }
+            BrowserAction::PressKey { key, selector } => {
+                if !is_allowed_key(key) {
+                    return Err(EngineError::InvalidConfiguration(
+                        "unsupported key for press_key".into(),
+                    ));
+                }
+                if let Some(selector) = selector {
+                    validate_selector(selector)?;
+                }
+                Ok(())
+            }
+            BrowserAction::FillForm { fields } => validate_fields(fields),
+            BrowserAction::SubmitForm { selector, fields } => {
+                validate_selector(selector)?;
+                if let Some(fields) = fields {
+                    validate_fields(fields)?;
+                }
+                Ok(())
+            }
+            BrowserAction::Paginate { selector } => {
+                if let Some(selector) = selector {
+                    validate_selector(selector)?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Result of a browser interaction (`detail` never contains typed field values).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActionResult {
+    pub page_id: String,
+    pub action: String,
+    pub url: String,
+    pub title: String,
+    pub elapsed_ms: u64,
+    pub detail: Value,
+}
+
 /// A browser implementation that can host multiple pages.
 ///
 /// Implementations are used behind a mutex per session, so `&mut self` is fine.
@@ -114,6 +410,13 @@ pub trait BrowserEngine: Send + Sync {
     /// Capture a PNG screenshot of the current viewport/page.
     async fn screenshot(&mut self, page_id: &str) -> Result<Vec<u8>, EngineError>;
 
+    /// Perform a typed browser interaction (click, type, scroll, wait, forms, pagination).
+    async fn perform_action(
+        &mut self,
+        page_id: &str,
+        action: BrowserAction,
+    ) -> Result<ActionResult, EngineError>;
+
     /// Close a single page.
     async fn close_page(&mut self, page_id: &str) -> Result<(), EngineError>;
 
@@ -156,5 +459,95 @@ mod tests {
             "\"dom_content_loaded\""
         );
         assert_eq!(WaitUntil::default(), WaitUntil::Load);
+    }
+
+    #[test]
+    fn action_deserializes_tagged_snake_case_and_names() {
+        let click: BrowserAction =
+            serde_json::from_value(serde_json::json!({"action":"click","selector":"#go"})).unwrap();
+        assert_eq!(click.name(), "click");
+        click.validate().unwrap();
+        let wait: BrowserAction = serde_json::from_value(
+            serde_json::json!({"action":"wait_for","selector":"#x","state":"visible","timeout_ms":500}),
+        )
+        .unwrap();
+        assert_eq!(wait.name(), "wait_for");
+        wait.validate().unwrap();
+        let scroll: BrowserAction =
+            serde_json::from_value(serde_json::json!({"action":"scroll","direction":"bottom"}))
+                .unwrap();
+        assert_eq!(scroll.name(), "scroll");
+        scroll.validate().unwrap();
+        let bad = serde_json::from_value::<BrowserAction>(
+            serde_json::json!({"action":"click","selector":"#go","extra":1}),
+        );
+        assert!(bad.is_err());
+    }
+
+    #[test]
+    fn action_validation_enforces_limits() {
+        assert!(matches!(
+            BrowserAction::Click {
+                selector: " ".into()
+            }
+            .validate(),
+            Err(EngineError::InvalidConfiguration(_))
+        ));
+        assert!(BrowserAction::Click {
+            selector: "x".repeat(401)
+        }
+        .validate()
+        .is_err());
+        assert!(BrowserAction::Type {
+            selector: "#q".into(),
+            text: "x".repeat(10_001),
+            clear: None
+        }
+        .validate()
+        .is_err());
+        assert!(BrowserAction::Scroll {
+            direction: None,
+            amount: Some(0)
+        }
+        .validate()
+        .is_err());
+        assert!(BrowserAction::WaitFor {
+            selector: "#q".into(),
+            state: None,
+            timeout_ms: Some(30_001)
+        }
+        .validate()
+        .is_err());
+        assert!(BrowserAction::Select {
+            selector: "#s".into(),
+            value: Some("a".into()),
+            label: Some("A".into()),
+            index: None
+        }
+        .validate()
+        .is_err());
+        assert!(BrowserAction::PressKey {
+            key: "F13".into(),
+            selector: None
+        }
+        .validate()
+        .is_err());
+        assert!(BrowserAction::PressKey {
+            key: "Enter".into(),
+            selector: None
+        }
+        .validate()
+        .is_ok());
+        assert!(BrowserAction::FillForm { fields: vec![] }
+            .validate()
+            .is_err());
+        assert!(BrowserAction::FillForm {
+            fields: vec![FormField {
+                selector: "#name".into(),
+                text: "Meridian".into()
+            }]
+        }
+        .validate()
+        .is_ok());
     }
 }

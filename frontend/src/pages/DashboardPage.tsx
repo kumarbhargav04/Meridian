@@ -6,7 +6,7 @@ const phaseRoadmap = [
   { phase: 'Phase 1', name: 'Application foundation', state: 'Complete' },
   { phase: 'Phase 2', name: 'Rust browser engine', state: 'Complete' },
   { phase: 'Phase 3', name: 'Python intelligence layer', state: 'Complete' },
-  { phase: 'Phase 4', name: 'Browser interaction', state: 'Planned' },
+  { phase: 'Phase 4', name: 'Browser interaction', state: 'Complete' },
   { phase: 'Phase 5', name: 'Multi-website research', state: 'Planned' },
   { phase: 'Phase 6', name: 'Extraction & verification', state: 'Planned' },
   { phase: 'Phase 7', name: 'Voice assistant', state: 'Planned' },
@@ -105,13 +105,16 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
         <article className="card">
           <h2>Start a task</h2>
           <p className="muted">
-            The task planner and evidence-verified research pipeline are live in the backend
-            (<code>/api/tasks</code>). The New Task screen stays an honest roadmap placeholder until the
-            live task views are built in the next phases.
+            Create a task, control its lifecycle, review persisted execution events and approve or reject
+            consequential browser actions. The Live Browser page shows real screenshots and lets you
+            navigate and interact with the Chromium session.
           </p>
           <div className="button-row">
             <button type="button" className="btn btn-primary" onClick={() => onNavigate('new-task')}>
-              View New Task roadmap
+              Create a new task
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => onNavigate('live-browser')}>
+              Open Live Browser
             </button>
             <button type="button" className="btn btn-secondary" onClick={() => onNavigate('settings')}>
               Browser settings

@@ -3,6 +3,9 @@ import { Icon } from './components/Icons';
 import { PlannedPage } from './components/PlannedPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { HealthPage } from './pages/HealthPage';
+import { HistoryPage } from './pages/HistoryPage';
+import { LiveBrowserPage } from './pages/LiveBrowserPage';
+import { NewTaskPage } from './pages/NewTaskPage';
 import { SettingsPage } from './pages/SettingsPage';
 
 export interface Section {
@@ -34,29 +37,6 @@ const plannedContent: Record<
   string,
   { title: string; phase: string; summary: string; deliverables: string[] }
 > = {
-  'new-task': {
-    title: 'New Task',
-    phase: 'Phase 3–4',
-    summary:
-      'Natural-language task entry, planning and execution control will be built with the Python intelligence layer (Phase 3) and wired to browser actions in Phase 4.',
-    deliverables: [
-      'Task prompt input with validation and duplicate-submission protection',
-      'Start, pause, resume, cancel and retry controls bound to the real task queue',
-      'Live execution phase, step timeline and visited pages streamed from the backend',
-      'Human approval prompts for consequential actions',
-    ],
-  },
-  'live-browser': {
-    title: 'Live Browser',
-    phase: 'Phase 2 & 4',
-    summary:
-      'The Rust browser engine (Phase 2) and browser interaction endpoints (Phase 4) will stream real screenshots, URLs and navigation events here.',
-    deliverables: [
-      'Real screenshots and current URL from the active Chromium session',
-      'Navigation event log and interactive element inspection',
-      'Manual intervention view shown when a website requires human verification',
-    ],
-  },
   results: {
     title: 'Research Results',
     phase: 'Phase 6',
@@ -77,17 +57,6 @@ const plannedContent: Record<
       'Claim-to-evidence association view',
       'Cross-source comparison and contradiction details',
       'Freshness, availability and extraction quality checks',
-    ],
-  },
-  history: {
-    title: 'Task History',
-    phase: 'Phase 3',
-    summary:
-      'Persisted tasks, their outcome, duration and execution records will be listed here from Phase 3.',
-    deliverables: [
-      'Task list with status, phase and duration',
-      'Resume eligible interrupted tasks after restart',
-      'Delete and retry actions with audit logging',
     ],
   },
   voice: {
@@ -124,6 +93,9 @@ export function App() {
 
   const renderPage = () => {
     if (active === 'dashboard') return <DashboardPage onNavigate={navigate} />;
+    if (active === 'new-task') return <NewTaskPage onNavigate={navigate} />;
+    if (active === 'live-browser') return <LiveBrowserPage onNavigate={navigate} />;
+    if (active === 'history') return <HistoryPage onNavigate={navigate} />;
     if (active === 'health') return <HealthPage />;
     if (active === 'settings') return <SettingsPage />;
     const planned = plannedContent[active];
@@ -178,7 +150,7 @@ export function App() {
         </nav>
 
         <div className="sidebar-footer">
-          <div className="footer-badge">Phase 1 · Foundation</div>
+          <div className="footer-badge">Phase 4 · Browser Interaction</div>
           <div className="footer-note">Local-only · v0.1.0</div>
         </div>
       </aside>

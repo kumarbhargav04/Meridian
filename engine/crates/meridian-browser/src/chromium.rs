@@ -26,7 +26,8 @@ use tokio::time::sleep;
 
 use crate::cdp::{CdpConnection, CdpEvent};
 use crate::engine::{
-    unique_id, BrowserEngine, DomResult, EngineCapabilities, NavigationResult, PageInfo, WaitUntil,
+    unique_id, ActionResult, BrowserAction, BrowserEngine, DomResult, EngineCapabilities,
+    FormField, NavigationResult, PageInfo, ScrollDirection, WaitState, WaitUntil,
 };
 use crate::url_policy::validate_navigation_url;
 use crate::{EngineError, EngineKind, LaunchConfig};
@@ -270,6 +271,318 @@ impl ChromiumCdpEngine {
         .ok()
         .and_then(|v| v.as_u64())
         .unwrap_or(0)
+    }
+
+    async fn js_click(&self, session_id: &str, selector: &str) -> Result<Value, EngineError> {
+        let sel = js_string(selector);
+        let script = format!(
+            "(() => {{\n\
+             const sel = {sel};\n\
+             let el;\n\
+             try {{ el = document.querySelector(sel); }} catch (e) {{ return {{ok:false, code:'invalid_selector', message:'invalid CSS selector'}}; }}\n\
+             if (!el) return {{ok:false, code:'element_not_found', message:'no element matches selector'}};\n\
+             if (el.disabled === true || el.getAttribute('aria-disabled') === 'true') return {{ok:false, code:'action_failed', message:'element is disabled'}};\n\
+             el.scrollIntoView({{block:'center', inline:'center'}});\n\
+             try {{ el.focus({{preventScroll:true}}); }} catch (e) {{}}\n\
+             el.click();\n\
+             return {{ok:true, tag:String(el.tagName||'').toLowerCase()}};\n\
+             }})()"
+        );
+        let value = self.eval_value(session_id, &script).await?;
+        unpack_action_value(value)
+    }
+
+    async fn js_type(
+        &self,
+        session_id: &str,
+        selector: &str,
+        text: &str,
+        clear: bool,
+    ) -> Result<Value, EngineError> {
+        let sel = js_string(selector);
+        let text = js_string(text);
+        let clear = if clear { "true" } else { "false" };
+        let script = format!(
+            "(() => {{\n\
+             const sel = {sel}; const text = {text}; const clear = {clear};\n\
+             let el;\n\
+             try {{ el = document.querySelector(sel); }} catch (e) {{ return {{ok:false, code:'invalid_selector', message:'invalid CSS selector'}}; }}\n\
+             if (!el) return {{ok:false, code:'element_not_found', message:'no element matches selector'}};\n\
+             const tag = String(el.tagName||'').toLowerCase();\n\
+             if (tag === 'select') return {{ok:false, code:'action_failed', message:'use the select action for select elements'}};\n\
+             const editable = (tag === 'input' || tag === 'textarea') ? !el.disabled && !el.readOnly : !!el.isContentEditable;\n\
+             if (!editable) return {{ok:false, code:'action_failed', message:'element is not an editable text field'}};\n\
+             if (el.disabled === true) return {{ok:false, code:'action_failed', message:'element is disabled'}};\n\
+             el.scrollIntoView({{block:'center', inline:'center'}});\n\
+             try {{ el.focus({{preventScroll:true}}); }} catch (e) {{}}\n\
+             if (el.isContentEditable) {{ if (clear) el.textContent = ''; el.textContent = (el.textContent||'') + text; }}\n\
+             else {{ if (clear) el.value = ''; el.value = (el.value||'') + text; }}\n\
+             el.dispatchEvent(new Event('input', {{bubbles:true}}));\n\
+             el.dispatchEvent(new Event('change', {{bubbles:true}}));\n\
+             return {{ok:true, tag:tag, chars:text.length}};\n\
+             }})()"
+        );
+        let value = self.eval_value(session_id, &script).await?;
+        unpack_action_value(value)
+    }
+
+    async fn js_scroll(
+        &self,
+        session_id: &str,
+        direction: ScrollDirection,
+        amount: u32,
+    ) -> Result<Value, EngineError> {
+        let (dir, amount) = match direction {
+            ScrollDirection::Up => ("up", amount),
+            ScrollDirection::Down => ("down", amount),
+            ScrollDirection::Top => ("top", 0),
+            ScrollDirection::Bottom => ("bottom", 0),
+        };
+        let script = format!(
+            "(() => {{\n\
+             const dir = {dir:?}; const amount = {amount};\n\
+             const root = document.scrollingElement || document.documentElement;\n\
+             if (dir === 'top') window.scrollTo(0, 0);\n\
+             else if (dir === 'bottom') window.scrollTo(0, Math.max(0, (root ? root.scrollHeight : 0) - window.innerHeight));\n\
+             else if (dir === 'up') window.scrollBy(0, -amount);\n\
+             else window.scrollBy(0, amount);\n\
+             return {{ok:true, direction:dir, x:Math.round(window.scrollX), y:Math.round(window.scrollY)}};\n\
+             }})()"
+        );
+        let value = self.eval_value(session_id, &script).await?;
+        unpack_action_value(value)
+    }
+
+    async fn wait_for_element(
+        &self,
+        session_id: &str,
+        selector: &str,
+        state: WaitState,
+        timeout_ms: u64,
+    ) -> Result<Value, EngineError> {
+        let sel = js_string(selector);
+        let state_name = match state {
+            WaitState::Visible => "visible",
+            WaitState::Attached => "attached",
+            WaitState::Hidden => "hidden",
+            WaitState::Detached => "detached",
+        };
+        let script = format!(
+            "(() => {{\n\
+             const sel = {sel}; const state = {state_name:?};\n\
+             const isVisible = (el) => {{ if (!el) return false; const s = window.getComputedStyle(el); if (!s || s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse') return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }};\n\
+             let el;\n\
+             try {{ el = document.querySelector(sel); }} catch (e) {{ return {{ok:false, code:'invalid_selector', message:'invalid CSS selector'}}; }}\n\
+             let matched = false;\n\
+             if (state === 'attached') matched = !!el;\n\
+             else if (state === 'detached') matched = !el;\n\
+             else if (state === 'visible') matched = isVisible(el);\n\
+             else matched = !el || !isVisible(el);\n\
+             return {{ok:true, matched:matched}};\n\
+             }})()"
+        );
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(timeout_ms);
+        loop {
+            let value = self.eval_value(session_id, &script).await?;
+            let unpacked = unpack_action_value(value)?;
+            if unpacked.get("matched").and_then(Value::as_bool) == Some(true) {
+                return Ok(json!({
+                    "selector": selector,
+                    "state": state_name,
+                    "waited_ms": started.elapsed().as_millis() as u64,
+                }));
+            }
+            if Instant::now() >= deadline {
+                return Err(EngineError::Timeout(format!(
+                    "wait_for timed out after {timeout_ms}ms waiting for element to become {state_name}"
+                )));
+            }
+            sleep(POLL_INTERVAL).await;
+        }
+    }
+
+    async fn js_select(
+        &self,
+        session_id: &str,
+        selector: &str,
+        value: Option<&str>,
+        label: Option<&str>,
+        index: Option<u32>,
+    ) -> Result<Value, EngineError> {
+        let sel = js_string(selector);
+        let value_js = value.map(js_string).unwrap_or_else(|| "null".to_string());
+        let label_js = label.map(js_string).unwrap_or_else(|| "null".to_string());
+        let index_js = index
+            .map(|i| i.to_string())
+            .unwrap_or_else(|| "null".to_string());
+        let script = format!(
+            "(() => {{\n\
+             const sel = {sel}; const wantValue = {value_js}; const wantLabel = {label_js}; const wantIndex = {index_js};\n\
+             let el;\n\
+             try {{ el = document.querySelector(sel); }} catch (e) {{ return {{ok:false, code:'invalid_selector', message:'invalid CSS selector'}}; }}\n\
+             if (!el) return {{ok:false, code:'element_not_found', message:'no element matches selector'}};\n\
+             if (String(el.tagName||'').toLowerCase() !== 'select') return {{ok:false, code:'action_failed', message:'element is not a select element'}};\n\
+             if (el.disabled === true) return {{ok:false, code:'action_failed', message:'element is disabled'}};\n\
+             const options = Array.from(el.options || []);\n\
+             let idx = -1;\n\
+             if (wantValue !== null) idx = options.findIndex(o => o.value === wantValue);\n\
+             else if (wantLabel !== null) idx = options.findIndex(o => (o.label || '').trim() === wantLabel || (o.textContent || '').trim() === wantLabel);\n\
+             else if (wantIndex !== null) idx = wantIndex;\n\
+             if (idx < 0 || idx >= options.length) return {{ok:false, code:'action_failed', message:'no matching option found'}};\n\
+             el.selectedIndex = idx;\n\
+             el.dispatchEvent(new Event('input', {{bubbles:true}}));\n\
+             el.dispatchEvent(new Event('change', {{bubbles:true}}));\n\
+             return {{ok:true, selected_index:idx, selected_value:options[idx].value, selected_label:(options[idx].label || options[idx].textContent || '').trim()}};\n\
+             }})()"
+        );
+        let value = self.eval_value(session_id, &script).await?;
+        unpack_action_value(value)
+    }
+
+    async fn press_key(
+        &self,
+        session_id: &str,
+        key: &str,
+        selector: Option<&str>,
+    ) -> Result<(), EngineError> {
+        if let Some(selector) = selector {
+            let sel = js_string(selector);
+            let script = format!(
+                "(() => {{\n\
+                 const sel = {sel};\n\
+                 let el;\n\
+                 try {{ el = document.querySelector(sel); }} catch (e) {{ return {{ok:false, code:'invalid_selector', message:'invalid CSS selector'}}; }}\n\
+                 if (!el) return {{ok:false, code:'element_not_found', message:'no element matches selector'}};\n\
+                 try {{ el.focus({{preventScroll:true}}); }} catch (e) {{}}\n\
+                 return {{ok:true}};\n\
+                 }})()"
+            );
+            let value = self.eval_value(session_id, &script).await?;
+            unpack_action_value(value)?;
+        }
+        let spec = key_spec(key).ok_or_else(|| {
+            EngineError::InvalidConfiguration(format!("unsupported key for press_key: {key}"))
+        })?;
+        let cdp = self.cdp()?;
+        let mut down = json!({
+            "type": "keyDown",
+            "key": spec.key,
+            "code": spec.code,
+            "windowsVirtualKeyCode": spec.vk,
+            "nativeVirtualKeyCode": spec.vk,
+        });
+        if let Some(text) = &spec.text {
+            down["text"] = Value::String(text.clone());
+            down["unmodifiedText"] = Value::String(text.clone());
+        }
+        cdp.send("Input.dispatchKeyEvent", down, Some(session_id))
+            .await?;
+        let up = json!({
+            "type": "keyUp",
+            "key": spec.key,
+            "code": spec.code,
+            "windowsVirtualKeyCode": spec.vk,
+            "nativeVirtualKeyCode": spec.vk,
+        });
+        cdp.send("Input.dispatchKeyEvent", up, Some(session_id))
+            .await?;
+        Ok(())
+    }
+
+    async fn fill_form(
+        &self,
+        session_id: &str,
+        fields: &[FormField],
+    ) -> Result<Value, EngineError> {
+        for field in fields {
+            self.js_type(session_id, &field.selector, &field.text, true)
+                .await?;
+        }
+        Ok(json!({
+            "filled": fields.len(),
+            "selectors": fields.iter().map(|f| f.selector.clone()).collect::<Vec<_>>(),
+        }))
+    }
+
+    async fn js_submit_form(&self, session_id: &str, selector: &str) -> Result<Value, EngineError> {
+        let sel = js_string(selector);
+        let script = format!(
+            "(() => {{\n\
+             const sel = {sel};\n\
+             let el;\n\
+             try {{ el = document.querySelector(sel); }} catch (e) {{ return {{ok:false, code:'invalid_selector', message:'invalid CSS selector'}}; }}\n\
+             if (!el) return {{ok:false, code:'element_not_found', message:'no element matches selector'}};\n\
+             if (String(el.tagName||'').toLowerCase() === 'form') {{\n\
+               if (typeof el.requestSubmit === 'function') el.requestSubmit(); else el.submit();\n\
+               return {{ok:true, method:'requestSubmit', tag:'form'}};\n\
+             }}\n\
+             if (el.disabled === true) return {{ok:false, code:'action_failed', message:'element is disabled'}};\n\
+             el.scrollIntoView({{block:'center', inline:'center'}});\n\
+             try {{ el.focus({{preventScroll:true}}); }} catch (e) {{}}\n\
+             el.click();\n\
+             return {{ok:true, method:'click', tag:String(el.tagName||'').toLowerCase()}};\n\
+             }})()"
+        );
+        let value = self.eval_value(session_id, &script).await?;
+        unpack_action_value(value)
+    }
+
+    async fn js_paginate(
+        &self,
+        session_id: &str,
+        selector: Option<&str>,
+    ) -> Result<Value, EngineError> {
+        let explicit = selector
+            .map(js_string)
+            .unwrap_or_else(|| "null".to_string());
+        let script = format!(
+            "(() => {{\n\
+             const explicit = {explicit};\n\
+             const tryClick = (el, used) => {{\n\
+               if (!el) return null;\n\
+               if (el.disabled === true || el.getAttribute('aria-disabled') === 'true') return null;\n\
+               el.scrollIntoView({{block:'center', inline:'center'}});\n\
+               try {{ el.focus({{preventScroll:true}}); }} catch (e) {{}}\n\
+               el.click();\n\
+               return {{ok:true, selector_used:used, text:String(el.textContent||'').trim().slice(0,80)}};\n\
+             }};\n\
+             if (explicit !== null) {{\n\
+               let el;\n\
+               try {{ el = document.querySelector(explicit); }} catch (e) {{ return {{ok:false, code:'invalid_selector', message:'invalid CSS selector'}}; }}\n\
+               if (!el) return {{ok:false, code:'element_not_found', message:'no element matches selector'}};\n\
+               const clicked = tryClick(el, explicit);\n\
+               if (!clicked) return {{ok:false, code:'action_failed', message:'pagination control is disabled'}};\n\
+               return clicked;\n\
+             }}\n\
+             const candidates = ['a[rel=\"next\"]','area[rel=\"next\"]'];\n\
+             for (const c of candidates) {{\n\
+               let el; try {{ el = document.querySelector(c); }} catch (e) {{ continue; }}\n\
+               const clicked = tryClick(el, c);\n\
+               if (clicked) return clicked;\n\
+             }}\n\
+             return {{ok:false, code:'element_not_found', message:'no rel=next pagination link found; pass an explicit selector'}};\n\
+             }})()"
+        );
+        let value = self.eval_value(session_id, &script).await?;
+        unpack_action_value(value)
+    }
+
+    async fn settle_after_navigation(&self, session_id: &str) {
+        sleep(Duration::from_millis(180)).await;
+        let deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            let ready = self
+                .eval_value(session_id, "document.readyState")
+                .await
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default();
+            if ready == "complete" || Instant::now() >= deadline {
+                break;
+            }
+            sleep(POLL_INTERVAL).await;
+        }
     }
 
     async fn cleanup(&mut self) {
@@ -688,6 +1001,102 @@ impl BrowserEngine for ChromiumCdpEngine {
             .map_err(|e| EngineError::Browser(format!("invalid screenshot data: {e}")))
     }
 
+    async fn perform_action(
+        &mut self,
+        page_id: &str,
+        action: BrowserAction,
+    ) -> Result<ActionResult, EngineError> {
+        action.validate()?;
+        let session_id = self.page(page_id)?.session_id.clone();
+        let started = Instant::now();
+        let action_name = action.name();
+        let detail = match action {
+            BrowserAction::Click { selector } => {
+                let result = self.js_click(&session_id, &selector).await?;
+                self.settle_after_navigation(&session_id).await;
+                result
+            }
+            BrowserAction::Type {
+                selector,
+                text,
+                clear,
+            } => {
+                self.js_type(&session_id, &selector, &text, clear.unwrap_or(true))
+                    .await?
+            }
+            BrowserAction::Scroll { direction, amount } => {
+                self.js_scroll(
+                    &session_id,
+                    direction.unwrap_or(ScrollDirection::Down),
+                    amount.unwrap_or(600),
+                )
+                .await?
+            }
+            BrowserAction::WaitFor {
+                selector,
+                state,
+                timeout_ms,
+            } => {
+                self.wait_for_element(
+                    &session_id,
+                    &selector,
+                    state.unwrap_or(WaitState::Visible),
+                    timeout_ms.unwrap_or(5_000),
+                )
+                .await?
+            }
+            BrowserAction::Select {
+                selector,
+                value,
+                label,
+                index,
+            } => {
+                self.js_select(
+                    &session_id,
+                    &selector,
+                    value.as_deref(),
+                    label.as_deref(),
+                    index,
+                )
+                .await?
+            }
+            BrowserAction::PressKey { key, selector } => {
+                self.press_key(&session_id, &key, selector.as_deref())
+                    .await?;
+                self.settle_after_navigation(&session_id).await;
+                json!({ "key": key })
+            }
+            BrowserAction::FillForm { fields } => self.fill_form(&session_id, &fields).await?,
+            BrowserAction::SubmitForm { selector, fields } => {
+                let filled = match fields {
+                    Some(fields) => Some(self.fill_form(&session_id, &fields).await?),
+                    None => None,
+                };
+                let result = self.js_submit_form(&session_id, &selector).await?;
+                self.settle_after_navigation(&session_id).await;
+                let mut detail = result;
+                if let (Some(obj), Some(filled)) = (detail.as_object_mut(), filled) {
+                    obj.insert("fields_filled".to_string(), filled["filled"].clone());
+                }
+                detail
+            }
+            BrowserAction::Paginate { selector } => {
+                let result = self.js_paginate(&session_id, selector.as_deref()).await?;
+                self.settle_after_navigation(&session_id).await;
+                result
+            }
+        };
+        let info = self.page_info(page_id).await?;
+        Ok(ActionResult {
+            page_id: page_id.to_string(),
+            action: action_name.to_string(),
+            url: info.url,
+            title: info.title,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            detail,
+        })
+    }
+
     async fn close_page(&mut self, page_id: &str) -> Result<(), EngineError> {
         let handle = self
             .pages
@@ -711,6 +1120,92 @@ impl BrowserEngine for ChromiumCdpEngine {
     fn subscribe_cdp(&self) -> Option<broadcast::Receiver<CdpEvent>> {
         self.cdp.as_ref().map(|cdp| cdp.subscribe())
     }
+}
+
+fn js_string(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+/// Convert a JS action result into `Ok(detail)` or a typed engine error.
+fn unpack_action_value(value: Value) -> Result<Value, EngineError> {
+    if value.get("ok").and_then(Value::as_bool) == Some(true) {
+        return Ok(value);
+    }
+    let code = value
+        .get("code")
+        .and_then(Value::as_str)
+        .unwrap_or("action_failed");
+    let message = value
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("browser action failed")
+        .to_string();
+    match code {
+        "element_not_found" => Err(EngineError::ElementNotFound(message)),
+        "invalid_selector" => Err(EngineError::InvalidConfiguration(message)),
+        "timeout" => Err(EngineError::Timeout(message)),
+        _ => Err(EngineError::ActionFailed(message)),
+    }
+}
+
+struct KeySpec {
+    key: String,
+    code: String,
+    vk: i64,
+    text: Option<String>,
+}
+
+fn key_spec(key: &str) -> Option<KeySpec> {
+    let named: Option<(&str, &str, i64, Option<&str>)> = match key {
+        "Enter" => Some(("Enter", "Enter", 13, Some("\r"))),
+        "Tab" => Some(("Tab", "Tab", 9, None)),
+        "Escape" => Some(("Escape", "Escape", 27, None)),
+        "Backspace" => Some(("Backspace", "Backspace", 8, None)),
+        "Delete" => Some(("Delete", "Delete", 46, None)),
+        "Space" => Some((" ", "Space", 32, Some(" "))),
+        "ArrowUp" => Some(("ArrowUp", "ArrowUp", 38, None)),
+        "ArrowDown" => Some(("ArrowDown", "ArrowDown", 40, None)),
+        "ArrowLeft" => Some(("ArrowLeft", "ArrowLeft", 37, None)),
+        "ArrowRight" => Some(("ArrowRight", "ArrowRight", 39, None)),
+        "Home" => Some(("Home", "Home", 36, None)),
+        "End" => Some(("End", "End", 35, None)),
+        "PageUp" => Some(("PageUp", "PageUp", 33, None)),
+        "PageDown" => Some(("PageDown", "PageDown", 34, None)),
+        _ => None,
+    };
+    if let Some((k, code, vk, text)) = named {
+        return Some(KeySpec {
+            key: k.to_string(),
+            code: code.to_string(),
+            vk,
+            text: text.map(str::to_string),
+        });
+    }
+    let mut chars = key.chars();
+    let c = chars.next()?;
+    if chars.next().is_some() || !(c.is_ascii_alphanumeric() || c == ' ') {
+        return None;
+    }
+    if c == ' ' {
+        return Some(KeySpec {
+            key: " ".to_string(),
+            code: "Space".to_string(),
+            vk: 32,
+            text: Some(" ".to_string()),
+        });
+    }
+    let upper = c.to_ascii_uppercase();
+    let code = if c.is_ascii_digit() {
+        format!("Digit{c}")
+    } else {
+        format!("Key{upper}")
+    };
+    Some(KeySpec {
+        key: c.to_string(),
+        code,
+        vk: upper as i64,
+        text: Some(c.to_string()),
+    })
 }
 
 /// Resolve the main frame id for a page's CDP session.

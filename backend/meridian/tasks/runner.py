@@ -28,6 +28,7 @@ from langgraph.types import Command
 from meridian.agents.control import RunControl, TaskPaused
 from meridian.agents.graph import ResearchDeps, build_graph, safe_error
 from meridian.ai.nim_client import NimClient
+from meridian.browser.interaction import BrowserInteractionService
 from meridian.core.config import Settings
 from meridian.core.logging import get_logger, log_extra
 from meridian.db.audit import write_audit
@@ -67,6 +68,13 @@ class TaskRunner:
         self._browser_override = browser_provider
         self._nim = NimClient(settings, transport=nim_transport, on_call=self._on_llm_call)
         self.hub = TaskEventHub()
+        self.interaction = BrowserInteractionService(
+            settings,
+            session_factory,
+            browser_provider=self._browser_provider,
+            emit=self._emit,
+            is_busy=lambda task_id: self._active_worker(task_id) is not None,
+        )
         self._checkpointer_cm: Any = None
         self._checkpointer: AsyncSqliteSaver | None = None
         self._semaphore: asyncio.Semaphore | None = None
@@ -102,6 +110,8 @@ class TaskRunner:
                 )
         self._workers.clear()
         self._controls.clear()
+        with contextlib.suppress(Exception):
+            await self.interaction.shutdown()
         if self._checkpointer_cm is not None:
             with contextlib.suppress(Exception):
                 await self._checkpointer_cm.__aexit__(None, None, None)
@@ -147,6 +157,9 @@ class TaskRunner:
         if task is None:
             raise TaskRunnerError("task_not_found", f"task '{task_id}' was not found", 404)
         return task
+
+    def _require_or_none(self, task_id: str) -> Any:
+        return repo.get_task(self._session_factory, task_id)
 
     def _active_worker(self, task_id: str) -> asyncio.Task[None] | None:
         worker = self._workers.get(task_id)
@@ -282,9 +295,12 @@ class TaskRunner:
                 raise TaskRunnerError("invalid_state", f"task is already {task.status}")
             self._audit("task.cancel", task_id)
             if task.status == repo.STATUS_PAUSED:
+                await self.interaction.cancel_task_browser(task_id, reason="cancelled_by_user")
+                repo.cancel_pending_approvals(self._session_factory, task_id, reason="task cancelled by user")
                 self._finish_cancelled(task_id, "cancelled_by_user")
                 return repo.task_to_dict(self._require(task_id))
-            if task.status == repo.STATUS_AWAITING_APPROVAL:
+            if task.status in (repo.STATUS_AWAITING_APPROVAL, repo.STATUS_NEEDS_INTERVENTION):
+                await self.interaction.cancel_task_browser(task_id, reason="cancelled_by_user")
                 repo.cancel_pending_approvals(self._session_factory, task_id, reason="task cancelled by user")
                 self._finish_cancelled(task_id, "cancelled_by_user")
                 return repo.task_to_dict(self._require(task_id))
@@ -296,6 +312,8 @@ class TaskRunner:
                 worker.cancel()
                 await asyncio.sleep(0)
             else:
+                await self.interaction.cancel_task_browser(task_id, reason="cancelled_by_user")
+                repo.cancel_pending_approvals(self._session_factory, task_id, reason="task cancelled by user")
                 self._finish_cancelled(task_id, "cancelled_by_user")
             return repo.task_to_dict(self._require(task_id))
 
@@ -310,6 +328,7 @@ class TaskRunner:
             await self._settle_worker(task_id)
             if self._active_worker(task_id) is not None:
                 raise TaskRunnerError("task_active", "task worker is still finishing", 409)
+            await self.interaction.cancel_task_browser(task_id, reason="task_retried")
             self._audit("task.retry", task_id, {"previous_status": task.status})
             repo.reset_task_for_retry(self._session_factory, task_id)
             repo.update_task(
@@ -322,13 +341,19 @@ class TaskRunner:
     async def delete_task(self, task_id: str) -> None:
         async with self._lock:
             task = self._require(task_id)
-            if task.status in (repo.STATUS_QUEUED, repo.STATUS_RUNNING, repo.STATUS_AWAITING_APPROVAL):
+            if task.status in (
+                repo.STATUS_QUEUED,
+                repo.STATUS_RUNNING,
+                repo.STATUS_AWAITING_APPROVAL,
+                repo.STATUS_NEEDS_INTERVENTION,
+            ):
                 raise TaskRunnerError(
                     "task_active", f"task is {task.status}; cancel it before deleting", 409
                 )
             await self._settle_worker(task_id)
             if self._active_worker(task_id) is not None:
                 raise TaskRunnerError("task_active", "task worker is still finishing", 409)
+            await self.interaction.cancel_task_browser(task_id, reason="task_deleted")
             self._audit("task.delete", task_id, {"title": task.title})
             if self._checkpointer is not None:
                 with contextlib.suppress(Exception):
@@ -347,6 +372,14 @@ class TaskRunner:
             if approval["status"] != "pending":
                 raise TaskRunnerError("invalid_state", f"approval is already {approval['status']}")
             task = self._require(approval["task_id"])
+            if approval["action_type"] == "browser_action":
+                return await self._decide_browser_action(
+                    approval,
+                    task=task,
+                    approved=approved,
+                    reason=reason,
+                    decided_by=decided_by,
+                )
             if task.status != repo.STATUS_AWAITING_APPROVAL:
                 raise TaskRunnerError(
                     "invalid_state",
@@ -384,6 +417,94 @@ class TaskRunner:
                 "approval": decided,
                 "task": repo.task_to_dict(self._require(task.id)),
             }
+
+    async def _decide_browser_action(
+        self,
+        approval: dict[str, Any],
+        *,
+        task: Any,
+        approved: bool,
+        reason: str | None,
+        decided_by: str,
+    ) -> dict[str, Any]:
+        """Decide an approval that gates a consequential browser action (Phase 4).
+
+        The `approvals` row is the sole source of truth: only an `approved` row releases the
+        stored action to the engine; a rejection marks the action rejected and never runs it.
+        """
+        if task.status in repo.TERMINAL_STATUSES or task.status in (
+            repo.STATUS_QUEUED,
+            repo.STATUS_AWAITING_APPROVAL,
+            repo.STATUS_PAUSED,
+            repo.STATUS_NEEDS_INTERVENTION,
+        ) or self._active_worker(task.id) is not None:
+            raise TaskRunnerError(
+                "invalid_state",
+                f"task is {task.status}; browser action approval cannot be decided",
+            )
+        payload = approval.get("payload") or {}
+        action_id = str(payload.get("browser_action_id") or "")
+        record = (
+            repo.get_browser_action_record(self._session_factory, action_id) if action_id else None
+        )
+        if record is None or record["task_id"] != task.id:
+            raise TaskRunnerError(
+                "action_not_found", "the browser action for this approval was not found", 404
+            )
+        if record["status"] != "awaiting_approval":
+            raise TaskRunnerError(
+                "invalid_state", f"browser action is already {record['status']}"
+            )
+        decided = repo.decide_approval(
+            self._session_factory,
+            approval["id"],
+            approved=approved,
+            reason=reason,
+            decided_by=decided_by,
+        )
+        if decided is None:
+            raise TaskRunnerError("invalid_state", "approval is no longer pending")
+        self._audit(
+            "approval.decide",
+            task.id,
+            {
+                "approval_id": approval["id"],
+                "decision": decided["status"],
+                "reason": reason,
+                "action_type": "browser_action",
+                "browser_action_id": action_id,
+            },
+        )
+        self._emit(
+            task.id,
+            "approval.decided",
+            "browser_interaction",
+            {
+                "approval_id": approval["id"],
+                "decision": decided["status"],
+                "reason": reason,
+                "browser_action_id": action_id,
+            },
+        )
+        if approved:
+            repo.update_browser_action(self._session_factory, action_id, status="approved")
+            self._emit(
+                task.id,
+                "action.approved",
+                "browser_interaction",
+                {
+                    "action_id": action_id,
+                    "action": record["action"],
+                    "approval_id": approval["id"],
+                },
+            )
+            await self.interaction.start_approved_action(task.id, action_id)
+        else:
+            self.interaction.reject_action(task.id, action_id, reason)
+        return {
+            "approval": decided,
+            "task": repo.task_to_dict(self._require(task.id)),
+        }
 
     # ------------------------------------------------------------------ worker
     async def _run(

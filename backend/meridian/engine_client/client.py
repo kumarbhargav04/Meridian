@@ -242,6 +242,23 @@ class EngineClient:
         except Exception as exc:  # noqa: BLE001
             raise EngineUnavailable("engine returned an invalid screenshot payload") from exc
 
+    async def perform_action(
+        self,
+        session_id: str,
+        page_id: str,
+        action: dict[str, Any],
+        *,
+        timeout: float | None = 60.0,
+    ) -> dict[str, Any]:
+        """Run a validated, policy-approved browser action (`click`, `type`, ...)."""
+        data = await self._request(
+            "POST",
+            f"/v1/sessions/{session_id}/pages/{page_id}/actions",
+            json_body=action,
+            timeout=timeout,
+        )
+        return self._require_dict(data, "perform_action")
+
     # --- events (SSE) ---
     async def stream_events(
         self, session_id: str, *, idle_timeout: float = 30.0

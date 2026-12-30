@@ -13,8 +13,8 @@ Every important result has traceable evidence. Every important action has a veri
 Meridian is organized as three services communicating over loopback HTTP/SSE:
 
 - **Rust browser engine (`engine/`):** Cargo workspace (`meridian-browser`, `meridian-engine`) built on Axum and Chromium CDP. Exposes authenticated `/v1` APIs for session/page lifecycle, navigation, DOM & accessibility inspection, evaluation, screenshots, SSE events, and graceful shutdown. Enforces URL/SSRF policies and runs with regular desktop user-agent compatibility.
-- **Python intelligence layer (`backend/`):** FastAPI + SQLAlchemy + Alembic + LangGraph orchestration service. Manages task lifecycle (`create`, `start`, `pause`, `resume`, `cancel`, `retry`, `delete`), SQLite checkpointing, approval gates via `interrupt()`, SSE event replay, structured JSON logging with secret redaction, and an NVIDIA NIM client with retry/backoff and schema validation.
-- **Frontend (`frontend/`):** React 19 + TypeScript + Vite web application with live System Health status, Settings, and task views. Served either by Vite in development or from `frontend/dist` by the FastAPI backend.
+- **Python intelligence layer (`backend/`):** FastAPI + SQLAlchemy + Alembic + LangGraph orchestration service. Manages task lifecycle (`create`, `start`, `pause`, `resume`, `cancel`, `retry`, `delete`), SQLite checkpointing, approval gates via `interrupt()`, SSE event replay, structured JSON logging with secret redaction, and an NVIDIA NIM client with retry/backoff and schema validation. Phase 4 adds strict action validation, deterministic policy/risk gating, human approval for consequential browser actions, and CAPTCHA/access-challenge detection with a manual visible-browser intervention flow (never solving or bypassing).
+- **Frontend (`frontend/`):** React 19 + TypeScript + Vite web application with live System Health status, Settings, New Task lifecycle/approval/event views, a Live Browser page with real screenshots/URL/navigation/actions/challenge controls, and Task History. Served either by Vite in development or from `frontend/dist` by the FastAPI backend.
 
 ## Prerequisites
 
@@ -88,6 +88,7 @@ Runtime files (SQLite database, checkpoints, screenshots, browser profiles) are 
 | [docs/PHASE_1_REPORT.md](docs/PHASE_1_REPORT.md) | Phase 1: Application foundation |
 | [docs/PHASE_2_REPORT.md](docs/PHASE_2_REPORT.md) | Phase 2: Rust browser engine (Chromium CDP) |
 | [docs/PHASE_3_REPORT.md](docs/PHASE_3_REPORT.md) | Phase 3: Python intelligence layer (NIM + LangGraph) |
+| [docs/PHASE_4_REPORT.md](docs/PHASE_4_REPORT.md) | Phase 4: Browser interaction (actions, policy, approvals, live view) |
 
 ## Commit Convention
 

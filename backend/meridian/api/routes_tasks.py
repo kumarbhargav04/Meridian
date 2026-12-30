@@ -16,6 +16,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
+from meridian.actions.schema import InteractionConfig
 from meridian.core.logging import get_logger, log_extra
 from meridian.tasks import repository as repo
 from meridian.tasks.events import TERMINAL_EVENTS
@@ -43,6 +44,7 @@ class CreateTaskRequest(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     auto_start: StrictBool = False
     idempotency_key: str | None = Field(default=None, max_length=128)
+    interaction: InteractionConfig | None = None
 
     @field_validator("prompt")
     @classmethod
@@ -87,6 +89,11 @@ async def create_task(payload: CreateTaskRequest, request: Request) -> JSONRespo
             title=payload.title,
             idempotency_key=key,
             auto_start=payload.auto_start,
+            config=(
+                payload.interaction.model_dump(exclude_none=True)
+                if payload.interaction is not None
+                else None
+            ),
         )
     except TaskRunnerError as exc:
         return _error(exc.status_code, exc.code, exc.message)
@@ -116,6 +123,7 @@ async def get_task(task_id: str, request: Request) -> Any:
         return _error(404, "task_not_found", f"task '{task_id}' was not found")
     data = repo.task_to_dict(task)
     data["pending_approval"] = repo.get_pending_approval(request.app.state.session_factory, task_id)
+    data["open_challenge"] = repo.get_open_challenge(request.app.state.session_factory, task_id)
     data["running"] = _runner(request)._active_worker(task_id) is not None
     return data
 

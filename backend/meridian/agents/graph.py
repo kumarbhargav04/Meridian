@@ -233,7 +233,7 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
         task_id = state["task_id"]
         if not state.get("requires_approval"):
             return {"status": "running"}
-        latest = repo.get_latest_approval(deps.session_factory, task_id)
+        latest = repo.get_latest_approval(deps.session_factory, task_id, action_type="browse_research")
         if latest is None:
             latest = repo.create_approval(
                 deps.session_factory,

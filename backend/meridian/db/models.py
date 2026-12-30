@@ -151,6 +151,46 @@ class Approval(Base):
     decided_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
+class BrowserActionRecord(Base):
+    """Persisted browser interaction requests and their outcomes (Phase 4)."""
+
+    __tablename__ = "browser_actions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    task_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    page_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    risk_class: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    request_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    detail_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    approval_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class BrowserChallenge(Base):
+    """Saved CAPTCHA/access-challenge checkpoint awaiting manual intervention."""
+
+    __tablename__ = "browser_challenges"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    task_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    session_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    page_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    kind: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    signals_json: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="awaiting_user")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class VisitedPage(Base):
     """Pages actually fetched by a task's browser session (evidence backbone)."""
 

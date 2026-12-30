@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from meridian.api import routes_health, routes_settings, routes_tasks
+from meridian.api import routes_browser, routes_health, routes_settings, routes_tasks
 from meridian.core.config import REPO_ROOT, Settings, get_settings
 from meridian.core.logging import configure_logging, get_logger, log_context, log_extra
 from meridian.core.redaction import redact
@@ -148,6 +148,7 @@ def create_app(
     app.include_router(routes_health.router, prefix="/api")
     app.include_router(routes_settings.router, prefix="/api")
     app.include_router(routes_tasks.router, prefix="/api")
+    app.include_router(routes_browser.router, prefix="/api")
 
     @app.get("/api", include_in_schema=False)
     async def api_root() -> dict[str, str]:

@@ -29,6 +29,7 @@ _PURPOSE_MARKERS = (
 )
 
 _PAGE_URL_RE = re.compile(r"^Page URL: (.+)$", re.MULTILINE)
+_TARGET_SEL_RE = re.compile(r'^const sel = (".*");$', re.MULTILINE)
 
 
 def purpose_of(messages: list[dict[str, str]]) -> str:
@@ -191,15 +192,31 @@ async def _noop_sleep(_seconds: float) -> None:
     return None
 
 
-class FakeBrowser:
-    """In-memory stand-in for `EngineClient` used by graph/API tests."""
+_TINY_PNG_BASE64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="
+)
 
-    def __init__(self, pages: dict[str, dict[str, Any]] | None = None) -> None:
+
+class FakeBrowser:
+    """In-memory stand-in for `EngineClient` used by graph/API tests.
+
+    `pages` maps a URL to a dict describing the page:
+    `{"title", "text", "html"?, "challenge_dom"?, "final_url"?}`. An Exception instance as a
+    page value makes navigation fail with that exception.
+    """
+
+    def __init__(self, pages: dict[str, Any] | None = None) -> None:
         self.pages = pages or {}
         self.calls: list[tuple[str, Any]] = []
         self.sessions: dict[str, dict[str, Any]] = {}
         self.open_pages: dict[str, dict[str, Any]] = {}
         self.on_new_page: Callable[[str], None] | None = None
+        self.action_calls: list[dict[str, Any]] = []
+        self.screenshot_calls: list[tuple[str, str]] = []
+        # Optional hook: callable(page_record, action_dict) -> dict outcome (may be async).
+        # Outcome keys: "navigate_to", "detail", "error" (tuple status, code, message) or
+        # "exception" (Exception instance), optionally "delay" seconds before returning.
+        self.on_action: Any = None
         self._page_counter = 0
         self._session_counter = 0
 
@@ -213,6 +230,9 @@ class FakeBrowser:
     async def close_session(self, session_id: str, *, timeout: float | None = None) -> dict[str, Any]:
         self.calls.append(("close_session", session_id))
         self.sessions.pop(session_id, None)
+        self.open_pages = {
+            pid: page for pid, page in self.open_pages.items() if page["session_id"] != session_id
+        }
         return {"closed": True}
 
     async def new_page(self, session_id: str, *, url: str | None = None, wait_until: str = "load", timeout: float | None = None) -> dict[str, Any]:
@@ -229,16 +249,112 @@ class FakeBrowser:
         self._page_counter += 1
         page_id = f"page-{self._page_counter}"
         self.open_pages[page_id] = {"session_id": session_id, "url": url, "page": page}
-        return {"page_id": page_id, "url": url, "title": page.get("title", "")}
+        return {
+            "page_id": page_id,
+            "url": page.get("final_url") or url,
+            "title": page.get("title", ""),
+        }
+
+    async def navigate(
+        self, session_id: str, page_id: str, url: str, *, wait_until: str = "load", timeout: float | None = None
+    ) -> dict[str, Any]:
+        opened = self.open_pages.get(page_id)
+        if opened is None or opened["session_id"] != session_id:
+            raise FakeEngineError(404, "page_not_found", "unknown page")
+        page = self.pages.get(url)
+        if page is None:
+            raise FakeEngineError(502, "navigation_failed", f"navigation to {url} failed in fake browser")
+        if isinstance(page, Exception):
+            raise page
+        self.calls.append(("navigate", url))
+        opened["url"] = url
+        opened["page"] = page
+        return {
+            "page_id": page_id,
+            "url": page.get("final_url") or url,
+            "title": page.get("title", ""),
+        }
 
     async def evaluate(self, session_id: str, page_id: str, script: str, *, timeout: float | None = None) -> Any:
         page = self.open_pages.get(page_id)
         if page is None:
             raise FakeEngineError(404, "page_not_found", "unknown page")
+        data = page["page"]
+        if "__meridian_target_inspection__" in script:
+            targets = data.get("targets")
+            match = _TARGET_SEL_RE.search(script)
+            selector = json.loads(match.group(1)) if match else ""
+            if isinstance(targets, dict):
+                metadata = targets.get(selector)
+                if metadata is None:
+                    return {"ok": False, "error": "element_not_found"}
+                return metadata
+            return {
+                "ok": True,
+                "tag": "div",
+                "type": "",
+                "text": "",
+                "attrs": {},
+                "inside_form": False,
+                "form_action": "",
+                "is_submit": False,
+            }
         return {
-            "url": page["page"].get("final_url") or page["url"],
-            "title": page["page"].get("title", ""),
-            "text": page["page"].get("text", ""),
+            "url": data.get("final_url") or page["url"],
+            "title": data.get("title", ""),
+            "text": data.get("text", ""),
+            "html": data.get("html", ""),
+            "challenge_dom": bool(data.get("challenge_dom", False)),
+        }
+
+    async def screenshot(self, session_id: str, page_id: str, *, timeout: float | None = None) -> dict[str, Any]:
+        if page_id not in self.open_pages:
+            raise FakeEngineError(404, "page_not_found", "unknown page")
+        self.screenshot_calls.append((session_id, page_id))
+        return {"format": "png", "base64": _TINY_PNG_BASE64, "bytes": 68}
+
+    async def perform_action(
+        self, session_id: str, page_id: str, action: dict[str, Any], *, timeout: float | None = None
+    ) -> dict[str, Any]:
+        opened = self.open_pages.get(page_id)
+        if opened is None or opened["session_id"] != session_id:
+            raise FakeEngineError(404, "page_not_found", "unknown page")
+        self.action_calls.append({"session_id": session_id, "page_id": page_id, "action": dict(action)})
+        name = str(action.get("action", ""))
+        outcome: Any = None
+        if self.on_action is not None:
+            outcome = self.on_action(opened, dict(action))
+            if asyncio.iscoroutine(outcome):
+                outcome = await outcome
+        if outcome is None:
+            outcome = {}
+        if not isinstance(outcome, dict):
+            raise FakeEngineError(400, "action_failed", "fake action hook returned an invalid outcome")
+        if outcome.get("exception") is not None:
+            raise outcome["exception"]
+        if outcome.get("error") is not None:
+            status, code, message = outcome["error"]
+            raise FakeEngineError(int(status), str(code), str(message))
+        target_url = outcome.get("navigate_to")
+        if target_url:
+            page = self.pages.get(target_url)
+            if page is None:
+                raise FakeEngineError(502, "navigation_failed", f"navigation to {target_url} failed")
+            if isinstance(page, Exception):
+                raise page
+            opened["url"] = target_url
+            opened["page"] = page
+        detail = outcome.get("detail")
+        if detail is None:
+            detail = {"ok": True, "action": name}
+        data = opened["page"]
+        return {
+            "page_id": page_id,
+            "action": name,
+            "url": data.get("final_url") or opened["url"],
+            "title": data.get("title", ""),
+            "elapsed_ms": 4,
+            "detail": detail,
         }
 
     async def close_page(self, session_id: str, page_id: str, *, timeout: float | None = None) -> dict[str, Any]:

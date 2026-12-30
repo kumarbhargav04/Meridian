@@ -9,6 +9,7 @@ function mockApi() {
     const url = String(input);
     if (url === '/api/health') return Promise.resolve(jsonResponse(healthyResponse));
     if (url === '/api/settings') return Promise.resolve(jsonResponse(defaultSettings));
+    if (url.startsWith('/api/tasks')) return Promise.resolve(jsonResponse({ tasks: [], counts: { total: 0 } }));
     return Promise.resolve(jsonResponse({ detail: 'not found' }, 404));
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -18,6 +19,7 @@ function mockApi() {
 describe('App shell', () => {
   beforeEach(() => {
     window.location.hash = '';
+    window.localStorage.clear();
   });
 
   afterEach(() => {
@@ -51,13 +53,31 @@ describe('App shell', () => {
     expect(await screen.findByRole('switch', { name: /stealth compatibility mode/i })).toBeInTheDocument();
   });
 
-  it('shows honest roadmap placeholders for unbuilt sections without fake controls', async () => {
+  it('navigates to the real New Task form', async () => {
     mockApi();
     render(<App />);
     await userEvent.click(screen.getByRole('button', { name: 'New Task' }));
     expect(await screen.findByRole('heading', { name: 'New Task' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Task prompt')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create task' })).toBeInTheDocument();
+    expect(screen.queryByText(/not implemented yet/i)).not.toBeInTheDocument();
+  });
+
+  it('navigates to the real Live Browser page', async () => {
+    mockApi();
+    render(<App />);
+    await userEvent.click(screen.getByRole('button', { name: 'Live Browser' }));
+    expect(await screen.findByRole('heading', { name: 'Live Browser' })).toBeInTheDocument();
+    expect(screen.queryByText(/not implemented yet/i)).not.toBeInTheDocument();
+  });
+
+  it('shows honest roadmap placeholders for unbuilt sections without fake controls', async () => {
+    mockApi();
+    render(<App />);
+    await userEvent.click(screen.getByRole('button', { name: 'Research Results' }));
+    expect(await screen.findByRole('heading', { name: 'Research Results' })).toBeInTheDocument();
     expect(screen.getByText(/not implemented yet/i)).toBeInTheDocument();
-    expect(screen.getByText(/Planned · Phase 3–4/)).toBeInTheDocument();
+    expect(screen.getByText(/Planned · Phase 6/)).toBeInTheDocument();
     expect(screen.queryAllByRole('textbox')).toHaveLength(0);
   });
 
