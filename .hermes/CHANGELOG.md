@@ -2,6 +2,76 @@
 
 All notable changes per phase. Dates are UTC+5:30 local session dates.
 
+## [Phase 4] — 2026-12-30 — Browser Interaction
+### Added
+- Rust engine actions: `BrowserAction` schema + validation (click, type, scroll, wait_for, select,
+  press_key, fill_form, submit_form, paginate), CDP/JS helpers, navigation settle, typed
+  `ElementNotFound`/`ActionFailed` errors, `POST /v1/sessions/{id}/pages/{page_id}/actions`,
+  `action.completed`/`action.failed` events, `"actions"` capability.
+- Low-RAM browser optimizations (design ideas from MIT-licensed `context-dot-dev/blood-browser`;
+  Chromium CDP remains the runtime): dependency-free Rust HTML→Markdown + structured extractor
+  (`extract.rs`, `POST /v1/sessions/{id}/pages/{page_id}/extract`, capability `"extract"`,
+  Python `extract` client/service + `POST /api/tasks/{id}/browser/extract`, `browser.extracted`
+  event, DOM truncation via `truncated`/`dom_truncated`, allow-listed/escaped links, raw title
+  and table-cell handling); optional non-essential asset blocking
+  (`LaunchConfig.block_non_essential_assets`, `Network.setBlockedURLs` for image/font/media
+  patterns, `NavigateRequest.read_only` session reconfiguration; documented pattern-based
+  limitation); bounded session/page lifecycle (`EngineLimits` defaults 4 sessions / 4 pages /
+  900 s session TTL / 300 s page TTL / 30 s reap interval, env overrides, serialized creation,
+  pre-launch LRU session eviction, LRU page eviction after target creation, background idle
+  reaper sparing visible/busy sessions, selector validation on extract/dom, backend recovery
+  from `page_not_found`/`session_not_found` including `new_page` expiry and challenge re-check
+  expiry).
+- Python action layer: strict Pydantic action models (`meridian/actions/schema.py`),
+  deterministic risk classification + allow-list/host policy gate (`policy.py`),
+  per-task `interaction` config on task create.
+- Challenge detection (`meridian/browser/challenge.py`): Cloudflare/CAPTCHA/access signals over
+  page snapshot; detection only — no solving/bypass.
+- `BrowserInteractionService` (`meridian/browser/interaction.py`): task-scoped headless/headful
+  sessions, live screenshot/URL view, low-risk execution, consequential-action approvals
+  (`browser_actions` + `approvals` rows, DB source of truth, rejection never executes), challenge
+  pause/visible-browser/re-check/resume/unavailable flow, mid-action cancellation, session cleanup.
+- API `routes_browser.py`: live view, navigate (`visible`, `read_only`), extract, actions (202
+  awaiting approval), action/challenge lists, challenge visible/recheck/unavailable;
+  `needs_intervention` task status; migration `0003_phase4_interaction` (`browser_actions`,
+  `browser_challenges`).
+- Frontend: real New Task page (form, lifecycle controls, approvals, event timeline), Live Browser
+  page (real screenshot/URL, navigate, all nine action controls, challenge controls, action and
+  challenge history), Task History page (filter, lifecycle actions, delete/retry); dashboard/
+  sidebar updated to Phase 4; typed API client + shared task selection.
+- Tests: 4 new interaction API tests + 2 new real-engine integration tests (extract, asset
+  blocking, lifecycle bounds) + 8 Rust extractor tests + 1 LRU page-victim test + 4 Rust
+  limits/selector-validation/reaper/extract tests; `test_engine_integration.py` extract
+  assertions.
+### Fixed
+- Selector control-character validation order in Python and Rust; URL-only challenge false
+  positive; unknown-task error precedence in challenge endpoints; History error cleared by
+  refresh; typed values/selected labels masked/removed from API views, events and detail.
+- Independent review findings (1 High, 3 Medium, 3 Low): Enter/Space always consequential;
+  read-only DOM target inspection for low-risk click/paginate + `rel=next`-only auto-pagination;
+  approval context binding (re-read approvals row, session/page/URL match, no stale page restore,
+  navigation blocked while pending); `allowed_hosts` enforced on navigation and final URL;
+  `select.label` masked + stored request scrubbed after settlement; challenge flow pinned to
+  challenged URL/session/page; frontend stale-response guards + disabled TaskPicker while busy.
+- Extractor heading prefix bug (heading text emitted without `# ` prefix); low-RAM independent
+  review findings (6 Medium, 8 Low) fixed: challenge re-check expiry handling, busy/visible
+  session reaper protection with bounded close, link scheme allow-list/Markdown escaping,
+  DOM truncation propagation, LRU page eviction after create, serialized session creation,
+  extractor raw-text/title/table/inline-spacing/perf/entity edge cases, engine selector
+  validation, and navigate `new_page` session-expiry retry (see `docs/PHASE_4_REPORT.md`).
+### Docs
+- `docs/PHASE_4_REPORT.md`, `docs/PHASE_PLAN.md` Phase 4 checkboxes, `README.md`; `.hermes/`
+  `ARCHITECTURE.md` §14–§15, status, changelog, security/test plan notes.
+### Known limitations / blocked
+- Live NIM **BLOCKED** (no `NVIDIA_API_KEY`); real third-party CAPTCHA **NOT TESTED** (local
+  fixture only); interactive browser unavailable while research worker active; per-task
+  interaction policy API-only (not in New Task form); UI polls every 2–4 s (SSE available);
+  extractor is a lightweight tag scanner (not a full HTML5 parser); read-only extraction has no
+  UI control yet (API/engine only); asset blocking covers images/fonts/media URL patterns only
+  (pattern-based, off by default, not an access-control boundary; extensionless/unusual asset
+  URLs may load and substring patterns may over-block); visible/headful sessions are never
+  auto-reaped (closed by task cleanup/shutdown).
+
 ## [Phase 3] — 2026-12-30 — Python Intelligence Layer
 ### Added
 - Task API: create (idempotency + `auto_start`), list/get, start/pause/resume/cancel/retry/delete,

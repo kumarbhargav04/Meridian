@@ -63,6 +63,7 @@ class InteractionError(Exception):
 class BrowserSessionState:
     session_id: str
     headless: bool
+    read_only: bool = False
     page_id: str | None = None
     url: str | None = None
     title: str | None = None
@@ -236,6 +237,40 @@ class BrowserInteractionService:
                 await browser.close_session(state.session_id, timeout=20.0)
         self.emit(task_id, "browser.session_closed", {"session_id": state.session_id, "reason": reason})
 
+    async def _start_state(
+        self, task_id: str, *, headless: bool, read_only: bool, browser: Any
+    ) -> BrowserSessionState:
+        stealth = bool(
+            repo.get_setting_value(
+                self._session_factory, "browser.stealth_compatibility_mode", False
+            )
+        )
+        try:
+            session = await browser.create_session(
+                headless=headless,
+                stealth_compatibility_mode=stealth,
+                block_non_essential_assets=read_only,
+                timeout=60.0,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise self._engine_error(exc, "browser session could not start") from exc
+        state = BrowserSessionState(
+            session_id=str(session["session_id"]), headless=headless, read_only=read_only
+        )
+        self._states[task_id] = state
+        self.emit(
+            task_id,
+            "browser.session_started",
+            {
+                "session_id": state.session_id,
+                "headless": headless,
+                "visible": not headless,
+                "read_only": read_only,
+                "block_non_essential_assets": read_only,
+            },
+        )
+        return state
+
     async def _check_challenge(
         self, task_id: str, state: BrowserSessionState, *, browser: Any
     ) -> dict[str, Any] | None:
@@ -305,7 +340,13 @@ class BrowserInteractionService:
 
     # ------------------------------------------------------------------ navigation
     async def navigate(
-        self, task_id: str, url: str, *, visible: bool = False, from_challenge: bool = False
+        self,
+        task_id: str,
+        url: str,
+        *,
+        visible: bool = False,
+        read_only: bool = False,
+        from_challenge: bool = False,
     ) -> dict[str, Any]:
         task = self._require_task(task_id)
         self._ensure_interactive(task)
@@ -352,58 +393,67 @@ class BrowserInteractionService:
             browser = self._browser()
             state = self._states.get(task_id)
             wanted_headless = not visible
-            if state is not None and state.headless != wanted_headless:
+            if state is not None and (
+                state.headless != wanted_headless or state.read_only != read_only
+            ):
                 await self._close_state(task_id, reason="session_reconfigured")
                 state = None
             if state is None:
-                stealth = bool(
-                    repo.get_setting_value(
-                        self._session_factory, "browser.stealth_compatibility_mode", False
-                    )
-                )
-                try:
-                    session = await browser.create_session(
-                        headless=wanted_headless,
-                        stealth_compatibility_mode=stealth,
-                        timeout=60.0,
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    raise self._engine_error(exc, "browser session could not start") from exc
-                state = BrowserSessionState(
-                    session_id=str(session["session_id"]), headless=wanted_headless
-                )
-                self._states[task_id] = state
-                self.emit(
-                    task_id,
-                    "browser.session_started",
-                    {
-                        "session_id": state.session_id,
-                        "headless": wanted_headless,
-                        "visible": not wanted_headless,
-                    },
+                state = await self._start_state(
+                    task_id, headless=wanted_headless, read_only=read_only, browser=browser
                 )
             try:
-                if state.page_id is not None:
+                result: dict[str, Any] | None = None
+                for attempt in range(2):
                     try:
-                        result = await browser.navigate(
-                            state.session_id,
-                            state.page_id,
-                            validated,
-                            wait_until="load",
-                            timeout=75.0,
-                        )
-                    except EngineHTTPError as exc:
-                        if exc.code != "page_not_found":
-                            raise
-                        state.page_id = None
-                        result = await browser.new_page(
-                            state.session_id, url=validated, wait_until="load", timeout=75.0
-                        )
+                        if state.page_id is not None:
+                            try:
+                                result = await browser.navigate(
+                                    state.session_id,
+                                    state.page_id,
+                                    validated,
+                                    wait_until="load",
+                                    timeout=75.0,
+                                )
+                            except Exception as exc:  # noqa: BLE001 - typed error duck-typed
+                                if getattr(exc, "code", None) != "page_not_found":
+                                    raise
+                                # The page may have been evicted by bounded lifecycle cleanup;
+                                # open a fresh page (and retry the session if it also expired).
+                                state.page_id = None
+                        if state.page_id is None:
+                            result = await browser.new_page(
+                                state.session_id,
+                                url=validated,
+                                wait_until="load",
+                                timeout=75.0,
+                            )
+                        break
+                    except Exception as exc:  # noqa: BLE001 - typed error duck-typed
+                        if (
+                            getattr(exc, "code", None) == "session_not_found"
+                            and attempt == 0
+                        ):
+                            await self._close_state(task_id, reason="session_expired")
+                            state = await self._start_state(
+                                task_id,
+                                headless=wanted_headless,
+                                read_only=read_only,
+                                browser=browser,
+                            )
+                            continue
+                        raise
                 else:
-                    result = await browser.new_page(
-                        state.session_id, url=validated, wait_until="load", timeout=75.0
+                    raise InteractionError(
+                        "browser_error", "browser did not return a navigation result", 502
+                    )
+                if result is None:
+                    raise InteractionError(
+                        "browser_error", "browser did not return a navigation result", 502
                     )
             except Exception as exc:  # noqa: BLE001
+                if isinstance(exc, InteractionError):
+                    raise
                 err = self._engine_error(exc, "navigation failed")
                 code = getattr(exc, "code", "navigation_failed")
                 self.emit(
@@ -460,6 +510,7 @@ class BrowserInteractionService:
                     "url": state.url,
                     "title": state.title,
                     "visible": not state.headless,
+                    "read_only": state.read_only,
                 },
             )
             previous_session = (
@@ -523,6 +574,7 @@ class BrowserInteractionService:
                 "title": state.title,
                 "headless": state.headless,
                 "visible": not state.headless,
+                "read_only": state.read_only,
                 "challenge": live_challenge,
             }
 
@@ -744,6 +796,10 @@ class BrowserInteractionService:
             except Exception as exc:  # noqa: BLE001
                 err = self._engine_error(exc, f"{name} action failed")
                 code = getattr(exc, "code", "action_failed")
+                if code == "page_not_found":
+                    state.page_id = None
+                elif code == "session_not_found":
+                    await self._close_state(task_id, reason="session_expired")
                 repo.update_browser_action(
                     self._session_factory,
                     action_id,
@@ -1012,7 +1068,27 @@ class BrowserInteractionService:
                     409,
                 )
             browser = self._browser()
-            snapshot = await self._take_snapshot(state.session_id, state.page_id, browser)
+            try:
+                snapshot = await self._take_snapshot(state.session_id, state.page_id, browser)
+            except InteractionError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - typed engine error duck-typed
+                code = getattr(exc, "code", None)
+                if code == "page_not_found":
+                    state.page_id = None
+                    raise InteractionError(
+                        "page_expired",
+                        "the challenged browser page is no longer available; reopen the visible browser for the challenge",
+                        409,
+                    ) from exc
+                if code == "session_not_found":
+                    await self._close_state(task_id, reason="session_expired")
+                    raise InteractionError(
+                        "session_expired",
+                        "the challenged browser session is no longer available; report the source as unavailable",
+                        409,
+                    ) from exc
+                raise self._engine_error(exc, "challenge re-check failed") from exc
             state.url = str(snapshot.get("url") or state.url or challenge["url"])
             state.title = str(snapshot.get("title") or state.title or "")
             detection = self._snapshot_detection(snapshot)
@@ -1128,6 +1204,7 @@ class BrowserInteractionService:
                 "title": None,
                 "headless": None,
                 "visible": False,
+                "read_only": False,
                 "screenshot": None,
                 "challenge": challenge,
             }
@@ -1163,10 +1240,83 @@ class BrowserInteractionService:
             "title": state.title,
             "headless": state.headless,
             "visible": not state.headless,
+            "read_only": state.read_only,
             "screenshot": screenshot,
             "screenshot_error": screenshot_error,
             "challenge": challenge,
         }
+
+    # ------------------------------------------------------------------ extraction
+    async def extract(
+        self,
+        task_id: str,
+        *,
+        selector: str | None = None,
+        max_chars: int | None = None,
+    ) -> dict[str, Any]:
+        """Lean Rust HTML-to-Markdown + structured extraction of the live page."""
+        task = self._require_task(task_id)
+        self._ensure_interactive(task)
+        if max_chars is not None and not (1 <= max_chars <= 500_000):
+            raise InteractionError("invalid_request", "max_chars must be between 1 and 500000", 422)
+        if selector is not None and len(selector) > 400:
+            raise InteractionError("invalid_request", "selector exceeds 400 characters", 422)
+        async with self._lock(task_id):
+            state = self._states.get(task_id)
+            if state is None or state.page_id is None:
+                raise InteractionError(
+                    "no_active_page", "navigate to a page before extracting content", 409
+                )
+            browser = self._browser()
+            try:
+                result = await browser.extract(
+                    state.session_id,
+                    state.page_id,
+                    selector=selector,
+                    max_chars=max_chars,
+                    timeout=60.0,
+                )
+            except Exception as exc:  # noqa: BLE001
+                if isinstance(exc, InteractionError):
+                    raise
+                code = getattr(exc, "code", None)
+                if code == "page_not_found":
+                    state.page_id = None
+                    raise InteractionError(
+                        "page_expired",
+                        "the browser page is no longer available; navigate again",
+                        409,
+                    ) from exc
+                if code == "session_not_found":
+                    await self._close_state(task_id, reason="session_expired")
+                    raise InteractionError(
+                        "session_expired",
+                        "the browser session is no longer available; navigate again",
+                        409,
+                    ) from exc
+                if code in ("invalid_configuration", "invalid_selector"):
+                    raise InteractionError(
+                        "invalid_selector",
+                        "invalid CSS selector or invalid extraction request",
+                        422,
+                    ) from exc
+                raise self._engine_error(exc, "extraction failed") from exc
+            structured = result.get("structured") if isinstance(result.get("structured"), dict) else {}
+            self.emit(
+                task_id,
+                "browser.extracted",
+                {
+                    "page_id": state.page_id,
+                    "url": state.url,
+                    "title": state.title,
+                    "length": result.get("length"),
+                    "truncated": bool(result.get("truncated")),
+                    "dom_truncated": bool(result.get("dom_truncated")),
+                    "word_count": structured.get("word_count"),
+                    "selector": selector,
+                },
+            )
+            return result
 
     # ------------------------------------------------------------------ lifecycle
     async def cancel_task_browser(self, task_id: str, *, reason: str = "task_cancelled") -> None:

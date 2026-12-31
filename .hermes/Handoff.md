@@ -11,6 +11,50 @@ Notes, observations, and changes per session (formatted like `CHANGELOG.md`). Da
   - `Fix: handle empty model list`
   - `Feat: add task pause endpoint`
 
+## [2026-12-30] — Phase 4 complete: Browser Interaction + low-RAM browser optimizations
+### Added / Changed
+- Rust engine actions (`BrowserAction` 9 variants, validation, CDP/JS helpers, typed errors,
+  `POST /v1/sessions/{id}/pages/{page_id}/actions`, `"actions"` capability, events); selector-less
+  pagination restricted to `rel=next`.
+- Low-RAM browser optimizations (design ideas from MIT-licensed `context-dot-dev/blood-browser`;
+  Chromium CDP remains the runtime): dependency-free Rust HTML→Markdown/structured extractor
+  (`extract.rs`, engine extract route, capability `"extract"`, Python service/API route
+  `POST /api/tasks/{id}/browser/extract`, DOM-truncation propagation, safe link scheme allow-list
+  + Markdown escaping, raw title/table-cell handling); optional non-essential asset blocking in
+  read-only mode (`block_non_essential_assets`/`NavigateRequest.read_only`, images/fonts/media
+  URL patterns only, documented pattern limitations); bounded session/page lifecycle
+  (`EngineLimits` 4/4/900 s/300 s/30 s, env overrides, serialized creation, pre-launch LRU
+  session eviction, LRU page eviction after create, idle reaper sparing visible/busy sessions,
+  backend one-shot recovery incl. `new_page` session expiry and challenge re-check expiry).
+- Python `actions/` schema + policy gate (strict Pydantic, allow-lists, `allowed_hosts`, risk
+  classes, read-only DOM target inspection with fail-closed escalation); `browser/challenge.py`
+  detection only; `browser/interaction.py` task-scoped headless/headful sessions, approvals
+  bound to action/session/page/URL, challenge pinning/recheck/unavailable, live view, cancel
+  cleanup; migration `0003_phase4_interaction`; `routes_browser.py`; runner integration.
+- Frontend New Task, Live Browser, Task History pages backed by real API; typed client; shared
+  task selection; stale-response guards; TaskPicker disabled while busy.
+- `docs/PHASE_4_REPORT.md`, `docs/PHASE_PLAN.md` Phase 4 checkboxes, `README.md`; `.hermes/`
+  `ARCHITECTURE.md` §14–§15, `SECURITY.md`, `TEST_PLAN.md` §8, `DEVELOPMENT_STATUS.md`,
+  `CHANGELOG.md`.
+
+### Verification
+- Full gate `scripts/test_all.ps1` → exit 0, 7/7 PASS: Rust fmt/clippy/test (43: 27 + 16)/build,
+  pytest **176 passed, 1 skipped** (`test_live_nim.py`: BLOCKED, no `NVIDIA_API_KEY`),
+  vitest **6 files, 26 passed**, frontend build.
+- Real engine + real Chromium integration tests passed (3 interaction tests + 6 engine
+  integration tests incl. extraction, read-only asset blocking, lifecycle bounds).
+- Independent reviewer subagents: Phase 4 implementation review (1 High, 3 Medium, 3 Low — all
+  fixed and re-verified) and low-RAM additions review (6 Medium, 8 Low — all fixed and
+  re-verified before commit; summarised in `docs/PHASE_4_REPORT.md` §8/§9/§11).
+
+### Blocked / not tested
+- Live NVIDIA NIM still **BLOCKED** (no `NVIDIA_API_KEY`); real third-party CAPTCHA/Cloudflare
+  pages **NOT TESTED** (local fixture only; no solving/bypass code); `.hermes/Prompt.md` still
+  truncated at line 932.
+
+### Next
+- Phase 5 — Multi-Website Research.
+
 ## [2026-12-30] — Blueprint v4.0 review, `blood-browser` & `TinyASR` research, co-dev `.hermes` tracking
 ### Changed
 - Removed `.hermes/*` and `!.hermes/README.md` from `.gitignore` temporarily so collaborators can access and update `.hermes/` directly during co-development (plan: re-add to `.gitignore` before final presentation).

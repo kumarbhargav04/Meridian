@@ -32,6 +32,14 @@ class NavigateRequest(BaseModel):
 
     url: str = Field(min_length=8, max_length=2048)
     visible: StrictBool = False
+    read_only: StrictBool = False
+
+
+class ExtractRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    selector: str | None = Field(default=None, max_length=400)
+    max_chars: int | None = Field(default=None, ge=1, le=500_000)
 
 
 class UnavailableRequest(BaseModel):
@@ -52,11 +60,24 @@ async def get_live_browser(task_id: str, request: Request) -> Any:
 async def navigate_browser(task_id: str, payload: NavigateRequest, request: Request) -> Any:
     try:
         result = await _runner(request).interaction.navigate(
-            task_id, payload.url.strip(), visible=payload.visible
+            task_id,
+            payload.url.strip(),
+            visible=payload.visible,
+            read_only=payload.read_only,
         )
     except InteractionError as exc:
         return _error(exc.status_code, exc.code, exc.message)
     return JSONResponse(status_code=200, content=result)
+
+
+@router.post("/tasks/{task_id}/browser/extract")
+async def extract_browser_page(task_id: str, request: Request, payload: ExtractRequest) -> Any:
+    try:
+        return await _runner(request).interaction.extract(
+            task_id, selector=payload.selector, max_chars=payload.max_chars
+        )
+    except InteractionError as exc:
+        return _error(exc.status_code, exc.code, exc.message)
 
 
 @router.post("/tasks/{task_id}/browser/actions")

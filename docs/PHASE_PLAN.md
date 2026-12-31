@@ -74,7 +74,7 @@ explicitly and never reported as passed.
 
 ### Phase 4 — Browser Interaction
 - [x] Engine actions: click, type, scroll, wait_for element, form helpers, pagination helper, navigation failure handling, select/press key where needed.
-- [ ] Low-RAM browser optimizations inspired by MIT-licensed `context-dot-dev/blood-browser` (evaluated for design ideas only, not replacing Chromium): lean HTML-to-Markdown/structured extraction in Rust, optional blocking of non-essential assets in read-only mode, and bounded page/session lifecycle cleanup.
+- [x] Low-RAM browser optimizations inspired by MIT-licensed `context-dot-dev/blood-browser` (evaluated for design ideas only, not replacing Chromium): lean HTML-to-Markdown/structured extraction in Rust, optional blocking of non-essential assets in read-only mode, and bounded page/session lifecycle cleanup.
 - [x] Action validation + policy gate (allow-list, argument schemas, risk class) in Python before engine calls.
 - [x] Visible execution events for each action/outcome; live browser view shows real screenshot/URL.
 - [x] Human approval flow blocks consequential actions until approved; rejection prevents execution.

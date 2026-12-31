@@ -82,3 +82,42 @@ Each phase report ends with a `BLOCKED / NOT TESTED` table listing anything not 
   NVIDIA_API_KEY not configured` message when no key is present.
 - API tests cover idempotency, SSE replay pagination (>500 events), live stream, pause/resume,
   cancel, retry, approvals, concurrency limit and restart recovery.
+
+## 8. Phase 4 test notes (implemented)
+- `backend/tests/test_browser_interaction.py` (44 tests): real FastAPI app + SQLite migrations +
+  `FakeBrowser` covering action schemas (all 9 actions + 19 invalid payloads), policy/risk
+  classification (incl. Enter/Space without selector, target-risk assessment for opaque
+  selectors, allow-lists, `allowed_hosts` pre-navigation and post-redirect), challenge detection,
+  live view/screenshot, low-risk execution, masking + SQLite request scrubbing, approval flow
+  (rejection never executes, context binding fails closed, pending approval blocks navigation),
+  challenge pause/visible/recheck/pinning/unavailable, challenge re-check after page/session
+  expiry (`409 page_expired`/`session_expired`), cancellation mid-action, active-worker
+  rejection, navigation failures, read-only session asset blocking/reconfiguration, Rust extract
+  endpoint (success/validation/engine invalid selector → `422 invalid_selector`/expired
+  page/session), and recovery from evicted page/session (including `new_page` session expiry).
+- `backend/tests/test_interaction_integration.py` (3 tests): real `meridian-engine.exe` + real
+  Chromium + local fixture HTTP site — click/type/scroll/wait_for/select/press_key/fill_form/
+  missing element/paginate/approved submit_form/rejected click/dead-URL recovery/cancel;
+  fixture CAPTCHA pause → visible headful browser → re-check → resume → cancel; cancel mid-action
+  on real `wait_for`. Skips honestly if engine/Chromium unavailable (none skipped in Phase 4).
+- `backend/tests/test_engine_integration.py` (6 tests, real engine + Chromium): session
+  lifecycle, stealth UA compatibility, graceful supervisor shutdown, Obscura unsupported,
+  lean Rust extraction (Markdown/structured metadata, selector scoping, truncation, missing
+  selector 400/404 bounds, DOM truncation reported), read-only asset blocking (PNG not requested
+  while HTML/CSS/JS still load and apply), and bounded lifecycle limits (3rd session evicts LRU,
+  3rd page evicts least-recently-active page, idle page/session reaped, `/v1/health` limits).
+- Rust unit tests (43 cargo tests total: 27 `meridian-browser` + 16 `meridian-engine`):
+  8 extractor tests (Markdown/structured output, entities/attributes, truncation, skipped
+  elements/images, dangerous-link rejection + Markdown escaping, raw-text trailing slash + inline
+  spacing, raw title + table cells + malformed title, unterminated entities), 1 LRU page-victim
+  selection test, engine limits parsing/clamping, extract-404, extract/dom selector validation
+  before engine access, and reaper tests proving visible and busy sessions are spared.
+- Frontend: 6 files / 26 tests (vitest + jsdom) covering App shell/routes, New Task create +
+  approvals + lifecycle + stale-response guard, Live Browser screenshot/actions/challenges/policy
+  denial/stale-response guard, Task History lifecycle/errors; plus `tsc --noEmit` + Vite build.
+- Full gate `scripts/test_all.ps1` → 7/7 PASS (Rust fmt/clippy/test/build, pytest, vitest,
+  frontend build), exit 0. Live NIM remains skipped honestly (`BLOCKED: NVIDIA_API_KEY not
+  configured`); real third-party CAPTCHA pages NOT TESTED (local fixture only).
+- Independent reviewer subagent findings (1 High, 3 Medium, 3 Low) all fixed and covered by new
+  tests before commit; a second independent review of the low-RAM additions (6 Medium, 8 Low)
+  was completed before the follow-up commit and all findings were fixed and covered by tests.

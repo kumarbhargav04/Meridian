@@ -8,6 +8,7 @@
 pub mod cdp;
 pub mod chromium;
 pub mod engine;
+pub mod extract;
 pub mod obscura;
 pub mod url_policy;
 
@@ -20,6 +21,10 @@ pub use chromium::ChromiumCdpEngine;
 pub use engine::{
     unique_id, ActionResult, BrowserAction, BrowserEngine, EngineCapabilities, FormField,
     NavigationResult, PageInfo, ScrollDirection, WaitState, WaitUntil,
+};
+pub use extract::{
+    extract_html, ExtractedPage, Heading, Link, StructuredPage,
+    DEFAULT_MAX_CHARS as EXTRACT_DEFAULT_MAX_CHARS, HARD_MAX_CHARS as EXTRACT_HARD_MAX_CHARS,
 };
 pub use obscura::ObscuraEngine;
 
@@ -71,6 +76,9 @@ pub struct LaunchConfig {
     /// Must never be used to bypass Cloudflare, CAPTCHA, bot detection, rate limits
     /// or website access controls.
     pub stealth_compatibility_mode: bool,
+    /// Read-only / low-RAM option: block non-essential asset requests (images, fonts,
+    /// media) while keeping HTML, CSS and JavaScript intact. OFF by default.
+    pub block_non_essential_assets: bool,
 }
 
 impl Default for LaunchConfig {
@@ -79,6 +87,7 @@ impl Default for LaunchConfig {
             engine: EngineKind::Chromium,
             headless: true,
             stealth_compatibility_mode: false,
+            block_non_essential_assets: false,
         }
     }
 }
@@ -114,6 +123,7 @@ mod tests {
         assert_eq!(config.engine, EngineKind::Chromium);
         assert!(config.headless);
         assert!(!config.stealth_compatibility_mode);
+        assert!(!config.block_non_essential_assets);
     }
 
     #[test]

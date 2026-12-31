@@ -126,6 +126,36 @@ will happen, where, and with what data.
   metadata-only columns, approval fail-closed test (resume payload cannot approve), URL policy
   tests, audit logs on task/approval commands. Live NIM key behaviour NOT TESTED (no key).
 - Phase 4: consequential click/submit requires approval; rejection prevents action.
+  **Verified 2026-12-30:** strict Pydantic + Rust action validation before engine calls;
+  deterministic risk gate (Enter/Space keys, consequential selectors, read-only DOM target
+  inspection of click/paginate with fail-closed escalation); `allowed_hosts` enforced before
+  navigation and on final URL after redirects; approval row re-read + action/session/page/URL
+  binding on release (stale context fails closed), pending approval blocks navigation;
+  rejection/cancellation never execute; typed/selected values masked in API/events, `select.label`
+  masked, stored request scrubbed after settlement; challenge detection only (no solving/token
+  extraction/bypass/stealth), challenge pinned to challenged URL/session/page, re-check rejects
+  context mismatch; mid-action cancel closes session. Independent reviewer subagent findings
+  (1 High, 3 Medium, 3 Low) fixed and covered by tests. Real third-party CAPTCHA NOT TESTED
+  (local fixture only).
+  **Low-RAM additions (2026-12-30):** Rust extractor strips `script`/`style`/`noscript`/
+  `template`/`svg` content, allows only `http`/`https`/`mailto`/relative links (scheme resolved
+  after stripping ASCII whitespace/control chars so `java&#9;script:` cannot bypass), escapes
+  Markdown link text/destination, parses `<title>` as raw text, and bounds output (default 200k /
+  hard 500k chars; HTML input capped at 500k) to avoid unbounded memory/CPU; `truncated` is true
+  when either DOM or extractor truncation occurred and `dom_truncated` is reported. Extract/dom
+  routes are authenticated like every engine route and validate selectors (≤400 chars, non-empty,
+  no control chars) before engine access; invalid CSS selectors are caught and returned as
+  `400 invalid_configuration` (Python maps extract to `422 invalid_selector`) rather than 500s.
+  Read-only asset blocking only targets image/font/media URL patterns (HTML/CSS/JS still load),
+  is off by default, and is a pattern-based resource optimization, not an access-control boundary
+  (extensionless/unusual asset URLs may load; substring patterns may over-block). Bounded
+  lifecycle limits (sessions/pages/ttl, clamped env overrides) prevent resource exhaustion;
+  session creation is serialized and evicts idle sessions pre-launch (busy skipped); the idle
+  reaper skips busy sessions (engine lock held, 2 s close timeout) and never auto-reaps
+  visible/headful manual-intervention sessions; evicted/idle sessions and pages return honest
+  404/409 errors (including challenge re-check expiry and navigate `new_page` session expiry).
+  Independent reviewer subagent reviewed the low-RAM diff (6 Medium, 8 Low findings — all fixed
+  and re-verified before commit; see `PHASE_4_REPORT.md`).
 - Phase 5: adapters respect access restrictions; no bypass logic.
 - Phase 6: evidence cannot be "verified" by model assertion alone; injection in page content
   doesn't alter extraction structure/instructions.

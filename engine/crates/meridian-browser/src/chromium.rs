@@ -14,8 +14,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command as StdCommand, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -40,9 +41,43 @@ const LAUNCH_TIMEOUT: Duration = Duration::from_secs(25);
 const DEFAULT_NAVIGATION_TIMEOUT_MS: u64 = 30_000;
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
+/// Default upper bound on simultaneously open pages per browser session.
+pub const DEFAULT_MAX_PAGES_PER_SESSION: usize = 4;
+
+/// Non-essential asset URL patterns blocked in read-only mode. HTML, CSS and
+/// JavaScript stay enabled so pages still render and interact normally.
+pub const BLOCKED_ASSET_PATTERNS: [&str; 21] = [
+    "*.png*", "*.jpg*", "*.jpeg*", "*.gif*", "*.webp*", "*.svg*", "*.ico*", "*.bmp*", "*.avif*",
+    "*.woff*", "*.woff2*", "*.ttf*", "*.otf*", "*.eot*", "*.mp4*", "*.webm*", "*.mp3*", "*.wav*",
+    "*.ogg*", "*.m4a*", "*.mov*",
+];
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 struct PageHandle {
     target_id: String,
     session_id: String,
+    created_seq: u64,
+    last_activity_ms: AtomicU64,
+}
+
+/// Pick the least-recently-active page (oldest activity timestamp, then oldest creation
+/// order) to evict when a session exceeds its page bound.
+fn lru_page_victim(pages: &HashMap<String, PageHandle>) -> Option<String> {
+    pages
+        .iter()
+        .min_by_key(|(_, handle)| {
+            (
+                handle.last_activity_ms.load(Ordering::Relaxed),
+                handle.created_seq,
+            )
+        })
+        .map(|(page_id, _)| page_id.clone())
 }
 
 /// Locate an installed Chromium-based browser.
@@ -150,6 +185,7 @@ pub struct ChromiumCdpEngine {
     browser_version: Option<String>,
     pages: HashMap<String, PageHandle>,
     page_counter: u64,
+    max_pages: usize,
 }
 
 impl ChromiumCdpEngine {
@@ -164,7 +200,14 @@ impl ChromiumCdpEngine {
             browser_version: None,
             pages: HashMap::new(),
             page_counter: 0,
+            max_pages: DEFAULT_MAX_PAGES_PER_SESSION,
         }
+    }
+
+    /// Bound the number of simultaneously open pages (oldest pages are closed first).
+    pub fn with_max_pages(mut self, max_pages: usize) -> Self {
+        self.max_pages = max_pages.max(1);
+        self
     }
 
     fn cdp(&self) -> Result<Arc<CdpConnection>, EngineError> {
@@ -174,9 +217,32 @@ impl ChromiumCdpEngine {
     }
 
     fn page(&self, page_id: &str) -> Result<&PageHandle, EngineError> {
-        self.pages
+        let handle = self
+            .pages
             .get(page_id)
-            .ok_or_else(|| EngineError::Browser(format!("unknown page '{page_id}'")))
+            .ok_or_else(|| EngineError::Browser(format!("unknown page '{page_id}'")))?;
+        handle.last_activity_ms.store(now_ms(), Ordering::Relaxed);
+        Ok(handle)
+    }
+
+    async fn close_target_id(&self, target_id: &str) {
+        if let Ok(cdp) = self.cdp() {
+            let _ = cdp
+                .send("Target.closeTarget", json!({ "targetId": target_id }), None)
+                .await;
+        }
+    }
+
+    /// Close least-recently-active pages until the session is within its page limit.
+    /// The newly created page (highest activity timestamp) is naturally protected.
+    async fn evict_lru_pages(&mut self) {
+        while self.pages.len() > self.max_pages {
+            let victim = lru_page_victim(&self.pages);
+            match victim.and_then(|page_id| self.pages.remove(&page_id)) {
+                Some(handle) => self.close_target_id(&handle.target_id).await,
+                None => break,
+            }
+        }
     }
 
     async fn eval_value(&self, session_id: &str, expression: &str) -> Result<Value, EngineError> {
@@ -783,6 +849,22 @@ impl BrowserEngine for ChromiumCdpEngine {
             .await?;
         cdp.send("Runtime.enable", json!({}), Some(&session_id))
             .await?;
+        if self
+            .config
+            .as_ref()
+            .is_some_and(|c| c.block_non_essential_assets)
+        {
+            // Read-only low-RAM mode: block images, fonts and media requests before the
+            // first navigation. HTML, CSS and JavaScript remain untouched.
+            cdp.send("Network.enable", json!({}), Some(&session_id))
+                .await?;
+            cdp.send(
+                "Network.setBlockedURLs",
+                json!({ "urls": BLOCKED_ASSET_PATTERNS }),
+                Some(&session_id),
+            )
+            .await?;
+        }
         // Fixed desktop viewport so screenshots and layout are deterministic (the OS
         // window size includes browser frame, so it cannot be relied on).
         cdp.send(
@@ -825,8 +907,13 @@ impl BrowserEngine for ChromiumCdpEngine {
             PageHandle {
                 target_id,
                 session_id,
+                created_seq: self.page_counter,
+                last_activity_ms: AtomicU64::new(now_ms()),
             },
         );
+        // Evict only after the new target exists so a failed page creation never destroys
+        // an existing page, and evict by least-recent activity rather than creation order.
+        self.evict_lru_pages().await;
 
         if let Some(target_url) = url {
             self.navigate(&page_id, target_url, wait_until).await?;
@@ -922,10 +1009,23 @@ impl BrowserEngine for ChromiumCdpEngine {
             None => "null".to_string(),
         };
         let script = format!(
-            "(() => {{ const sel = {selector_json}; const el = sel ? document.querySelector(sel) : document.documentElement; return el ? el.outerHTML : null; }})()"
+            "(() => {{\n\
+             const sel = {selector_json};\n\
+             let el;\n\
+             try {{ el = sel ? document.querySelector(sel) : document.documentElement; }} catch (e) {{ return {{ok:false, code:'invalid_selector', message:'invalid CSS selector'}}; }}\n\
+             return {{ok:true, html: el ? el.outerHTML : null}};\n\
+             }})()"
         );
         let value = self.eval_value(&session_id, &script).await?;
-        let Some(html) = value.as_str() else {
+        if value.get("ok").and_then(Value::as_bool) == Some(false) {
+            let message = value
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("invalid CSS selector");
+            return Err(EngineError::InvalidConfiguration(message.to_string()));
+        }
+        let html_value = value.get("html").cloned().unwrap_or(Value::Null);
+        let Some(html) = html_value.as_str() else {
             let label = selector.unwrap_or("document");
             return Err(EngineError::Browser(format!(
                 "no element matches selector '{label}'"
@@ -1117,6 +1217,28 @@ impl BrowserEngine for ChromiumCdpEngine {
         Ok(())
     }
 
+    async fn reap_idle_pages(&mut self, max_idle_seconds: u64) -> Vec<String> {
+        if max_idle_seconds == 0 {
+            return Vec::new();
+        }
+        let now = now_ms();
+        let cutoff = max_idle_seconds.saturating_mul(1000);
+        let expired: Vec<String> = self
+            .pages
+            .iter()
+            .filter(|(_, handle)| {
+                now.saturating_sub(handle.last_activity_ms.load(Ordering::Relaxed)) >= cutoff
+            })
+            .map(|(page_id, _)| page_id.clone())
+            .collect();
+        for page_id in &expired {
+            if let Some(handle) = self.pages.remove(page_id) {
+                self.close_target_id(&handle.target_id).await;
+            }
+        }
+        expired
+    }
+
     fn subscribe_cdp(&self) -> Option<broadcast::Receiver<CdpEvent>> {
         self.cdp.as_ref().map(|cdp| cdp.subscribe())
     }
@@ -1259,6 +1381,25 @@ mod tests {
         assert!(desktop_user_agent("").is_none());
         assert!(desktop_user_agent("Firefox").is_none());
         assert!(desktop_user_agent("Chrome/abc").is_none());
+    }
+
+    #[test]
+    fn lru_page_victim_prefers_least_recent_activity_then_oldest_creation() {
+        let make = |target: &str, created_seq: u64, activity: u64| PageHandle {
+            target_id: target.to_string(),
+            session_id: "cdp-session".to_string(),
+            created_seq,
+            last_activity_ms: AtomicU64::new(activity),
+        };
+        let mut pages = HashMap::new();
+        pages.insert("newer-but-idle".to_string(), make("t1", 2, 100));
+        pages.insert("older-but-active".to_string(), make("t2", 1, 500));
+        // Least-recently-active wins even when it was created later.
+        assert_eq!(lru_page_victim(&pages).as_deref(), Some("newer-but-idle"));
+        // Equal activity falls back to creation order.
+        pages.insert("older-but-active".to_string(), make("t2", 1, 100));
+        assert_eq!(lru_page_victim(&pages).as_deref(), Some("older-but-active"));
+        assert_eq!(lru_page_victim(&HashMap::new()), None);
     }
 
     #[test]

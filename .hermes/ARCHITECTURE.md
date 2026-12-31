@@ -467,3 +467,98 @@ Phase 1; default LLM model — confirm in Phase 3.
   tasks survive restart because the decision is in the DB and the graph checkpoints the interrupt.
 - **Database:** migration `0002_phase3` adds `tasks.result_json`, `plans`, `llm_calls`, `approvals`,
   `visited_pages`. Checkpoints live in a separate `data/checkpoints.sqlite`.
+
+## 14. Phase 4 implementation notes (browser interaction)
+- **Engine actions:** `meridian-browser` adds `BrowserAction` (tagged enum, `deny_unknown_fields`)
+  with independent Rust validation (selector ≤400 chars/no control chars/no `javascript:`; text
+  ≤10,000; form fields 1–50; wait timeout 100–30,000 ms; scroll 1–20,000; named keys or single
+  printable ASCII). `ChromiumCdpEngine::perform_action` runs CDP/JS helpers (`js_click`,
+  `js_type`, `js_scroll`, `wait_for_element`, `js_select`, `press_key` via
+  `Input.dispatchKeyEvent`, `fill_form`, `js_submit_form`, `js_paginate`,
+  `settle_after_navigation`), returns `{page_id, action, url, title, elapsed_ms, detail}` without
+  echoing typed values, and maps failures to `ElementNotFound` (404 `element_not_found`) /
+  `ActionFailed` (400 `action_failed`). Selector-less `js_paginate` only follows `rel=next`
+  links. New route `POST /v1/sessions/{id}/pages/{page_id}/actions`; capabilities include
+  `"actions"`; events `action.completed`/`action.failed`.
+- **Python action layer:** `meridian/actions/schema.py` (strict Pydantic union, `parse_action`,
+  `action_to_engine_dict`, `InteractionConfig{allowed_actions, allowed_hosts}`),
+  `meridian/actions/policy.py` (deterministic `classify_risk`, `evaluate_policy`,
+  `build_target_inspection_script`/`assess_target_risk`, `host_allowed`). Risk classes: `low`
+  vs `consequential`; `submit_form`, Enter/Space key presses (with or without selector),
+  consequential click/paginate selectors, and low-risk click/paginate targets whose read-only
+  DOM inspection shows submit/reset controls, consequential text/form action or `javascript:`
+  links are `consequential` and require human approval. Inspection failure fails closed.
+- **Interaction service:** `BrowserInteractionService` owns per-task in-memory
+  `BrowserSessionState` (session id, page id, URL, title, headless flag) with per-task locks and
+  tracked action tasks; exclusive with an active research worker (`task_busy`). `navigate`
+  validates URL policy, enforces `allowed_hosts` before session creation and on the final URL
+  after navigation, blocks navigation while a browser-action approval is pending
+  (`approval_pending`), blocks non-challenge navigation during an open challenge, emits
+  `browser.session_started`/`browser.navigated`/`browser.navigation_failed`, and checks for a
+  challenge. Low-risk actions execute inline (`action.requested`/`started`/`completed`/`failed`/
+  `cancelled`); consequential actions persist `browser_actions` (`awaiting_approval`) and an
+  `approvals` row (`action_type="browser_action"`, payload bound to action id, session id, page
+  id, URL) and return 202 without an engine call. Approval release always re-reads the approvals
+  row and requires matching action/session/page/URL context (else fails closed with
+  `page_changed`/`approval_required`). Typed/selected values are masked in views/events and the
+  stored request is scrubbed to its masked form once the action settles.
+- **Challenge flow:** `meridian/browser/challenge.py` deterministically detects
+  `cloudflare_challenge`/`captcha_challenge`/`access_challenge` from page snapshot signals
+  (URL tokens only supplement content evidence). Detection only — no solving/token
+  extraction/bypass/stealth. Task goes `needs_intervention`; `open_visible_for_challenge` opens a
+  headful Chromium session pinned to the challenged URL/session/page; `recheck_challenge`
+  requires the same session/page, re-snapshots and either keeps `needs_intervention` or resolves
+  and resumes; `mark_challenge_unavailable` closes the session and fails the task with
+  `source_unavailable`. While open, only the exact challenged URL can be opened for manual
+  intervention.
+- **Persistence/API/UI:** migration `0003_phase4_interaction` adds `browser_actions` and
+  `browser_challenges`; `needs_intervention` task status; `routes_browser.py` exposes live view,
+  navigate, actions, action/challenge lists and challenge visible/recheck/unavailable;
+  `TaskRunner` handles `browser_action` approvals and cleans browser state on cancel/delete/
+  retry/shutdown. Frontend adds real New Task, Live Browser and Task History pages backed only by
+  the API, with polling (2–4 s), stale-response guards and disabled controls while busy.
+
+## 15. Phase 4 low-RAM browser optimizations (inspired by `context-dot-dev/blood-browser`)
+Evaluated for design ideas only (MIT-licensed, ~26 MB headless browser in the Blood language);
+Chromium CDP remains the primary runtime (blood-browser is not a Windows-native drop-in and has
+no visible window for manual CAPTCHA handoff).
+- **Lean Rust HTML → Markdown + structured extraction:** new dependency-free
+  `meridian-browser/src/extract.rs` (`extract_html(html, max_chars) -> ExtractedPage{markdown,
+  length, truncated, structured{title, description, headings, links, text_length, word_count}}`;
+  default 200,000 chars / hard cap 500,000). Strips `script`/`style`/`noscript`/`template`/`svg`,
+  converts headings/paragraphs/links/lists/bold/italic/code, allows only `http`/`https`/`mailto`/
+  relative links (scheme resolved after stripping ASCII whitespace/control chars) with Markdown
+  escaping of link text/destination, parses `<title>` as raw text, separates table cells, decodes
+  basic entities with bounded lookahead. Engine route
+  `POST /v1/sessions/{id}/pages/{page_id}/extract` (`{selector?, max_chars?}`, selector
+  validated ≤400 chars/no control chars) fetches HTML via `dom_html` (500k HTML cap) and extracts
+  in Rust, propagating `dom_truncated` into `truncated` and exposing both; invalid CSS selectors
+  are caught and mapped to `400 invalid_configuration`; emits `extraction.completed`, capability
+  `"extract"` (10 capabilities total). Python `EngineClient.extract` +
+  `BrowserInteractionService.extract` + API route `POST /api/tasks/{id}/browser/extract`
+  emitting `browser.extracted` (engine invalid selector → `422 invalid_selector`).
+- **Optional non-essential asset blocking in read-only mode:** `LaunchConfig.block_non_essential_assets`
+  (default false); engine `CreateSessionRequest.block_non_essential_assets`; Chromium sends
+  `Network.enable` + `Network.setBlockedURLs` for image/font/media URL patterns
+  (`*.png*`, `*.woff*`, `*.mp4*`, etc. — 21 patterns) when enabled while HTML/CSS/JS still load.
+  The blocking is pattern-based (documented limitation: extensionless/unusual asset URLs may
+  load and substring patterns may over-block; a resource optimization, not an access-control
+  boundary). Backend `NavigateRequest.read_only` maps to session `block_non_essential_assets`
+  (reconfigures session when `read_only` or `headless` changes); `BrowserSessionState.read_only`;
+  live/navigate responses and `browser.session_started`/`browser.navigated` events expose
+  `read_only`.
+- **Bounded page/session lifecycle cleanup:** engine `EngineLimits` defaults `max_sessions=4`,
+  `max_pages_per_session=4`, `session_idle_ttl_seconds=900`, `page_idle_ttl_seconds=300`,
+  `reap_interval_seconds=30`, overridable via env `MERIDIAN_ENGINE_MAX_SESSIONS`,
+  `MERIDIAN_ENGINE_MAX_PAGES_PER_SESSION`, `MERIDIAN_ENGINE_SESSION_IDLE_TTL_SECONDS`,
+  `MERIDIAN_ENGINE_PAGE_IDLE_TTL_SECONDS`, `MERIDIAN_ENGINE_REAP_INTERVAL_SECONDS` (clamped;
+  `/v1/health` exposes `limits`). Session creation is serialized (`create_lock`) and evicts
+  least-recently-active idle sessions before launching (headless preferred, busy skipped;
+  `session.closed` reason `evicted`, 2 s close timeout); Chromium evicts the least-recently-active
+  page (activity timestamp, then creation order) via `Target.closeTarget` only after the new
+  target exists; page/session activity timestamps are touched on use; `main.rs` runs a background
+  reaper closing idle pages/sessions (`idle_timeout`, 2 s close timeout) that skips busy sessions
+  (engine lock held) and never auto-reaps visible/headful sessions (manual challenge intervention).
+  Backend `navigate` uses one two-attempt loop over `navigate`/`new_page` for `page_not_found`
+  and `session_not_found`; `recheck_challenge` clears/closes stale state on expiry (409);
+  `extract`/actions map expired pages/sessions to honest 409s.

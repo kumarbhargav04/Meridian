@@ -1,7 +1,7 @@
 use std::net::{IpAddr, SocketAddr};
 use std::process::ExitCode;
 
-use meridian_engine::{build_router, AppState};
+use meridian_engine::{build_router, AppState, EngineLimits};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
@@ -74,8 +74,39 @@ async fn main() -> ExitCode {
         );
     }
 
-    let state = AppState::with_private_host_policy(token, allow_private_hosts);
+    let limits = EngineLimits::from_env();
+    tracing::info!(
+        max_sessions = limits.max_sessions,
+        max_pages_per_session = limits.max_pages_per_session,
+        session_idle_ttl_seconds = limits.session_idle_ttl_seconds,
+        page_idle_ttl_seconds = limits.page_idle_ttl_seconds,
+        reap_interval_seconds = limits.reap_interval_seconds,
+        "browser lifecycle limits configured"
+    );
+    let state = AppState::with_limits(token, allow_private_hosts, limits.clone());
     let app = build_router(state.clone());
+
+    // Bounded page/session lifecycle: periodically close idle pages and sessions so a
+    // long-running engine never accumulates browser processes or tabs without bound.
+    let reaper_state = state.clone();
+    let reap_interval = std::time::Duration::from_secs(limits.reap_interval_seconds);
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(reap_interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        ticker.tick().await;
+        let mut shutdown_rx = reaper_state.subscribe_shutdown();
+        loop {
+            tokio::select! {
+                _ = ticker.tick() => {
+                    let closed = reaper_state.reap_idle().await;
+                    if closed > 0 {
+                        tracing::info!(sessions_closed = closed, "idle browser sessions reaped");
+                    }
+                }
+                _ = shutdown_rx.changed() => break,
+            }
+        }
+    });
 
     // Close browser sessions as soon as a shutdown is requested (Ctrl-C or the
     // authenticated /v1/shutdown route) so SSE streams finish and child browsers

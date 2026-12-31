@@ -220,10 +220,21 @@ class FakeBrowser:
         self._page_counter = 0
         self._session_counter = 0
 
-    async def create_session(self, *, headless: bool = True, stealth_compatibility_mode: bool = False, timeout: float | None = None) -> dict[str, Any]:
+    async def create_session(
+        self,
+        *,
+        headless: bool = True,
+        stealth_compatibility_mode: bool = False,
+        block_non_essential_assets: bool = False,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
         self._session_counter += 1
         session_id = f"fake-session-{self._session_counter}"
-        self.sessions[session_id] = {"stealth": stealth_compatibility_mode, "headless": headless}
+        self.sessions[session_id] = {
+            "stealth": stealth_compatibility_mode,
+            "headless": headless,
+            "block_non_essential_assets": block_non_essential_assets,
+        }
         self.calls.append(("create_session", {"stealth": stealth_compatibility_mode}))
         return {"session_id": session_id, "engine": "fake"}
 
@@ -258,6 +269,8 @@ class FakeBrowser:
     async def navigate(
         self, session_id: str, page_id: str, url: str, *, wait_until: str = "load", timeout: float | None = None
     ) -> dict[str, Any]:
+        if session_id not in self.sessions:
+            raise FakeEngineError(404, "session_not_found", "unknown session")
         opened = self.open_pages.get(page_id)
         if opened is None or opened["session_id"] != session_id:
             raise FakeEngineError(404, "page_not_found", "unknown page")
@@ -276,6 +289,8 @@ class FakeBrowser:
         }
 
     async def evaluate(self, session_id: str, page_id: str, script: str, *, timeout: float | None = None) -> Any:
+        if session_id not in self.sessions:
+            raise FakeEngineError(404, "session_not_found", "unknown session")
         page = self.open_pages.get(page_id)
         if page is None:
             raise FakeEngineError(404, "page_not_found", "unknown page")
@@ -307,6 +322,47 @@ class FakeBrowser:
             "challenge_dom": bool(data.get("challenge_dom", False)),
         }
 
+    async def extract(
+        self,
+        session_id: str,
+        page_id: str,
+        *,
+        selector: str | None = None,
+        max_chars: int | None = None,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        if session_id not in self.sessions:
+            raise FakeEngineError(404, "session_not_found", "unknown session")
+        opened = self.open_pages.get(page_id)
+        if opened is None or opened["session_id"] != session_id:
+            raise FakeEngineError(404, "page_not_found", "unknown page")
+        self.calls.append(("extract", {"selector": selector, "max_chars": max_chars}))
+        data = opened["page"]
+        html = data.get("html", "")
+        text = " ".join(str(data.get("text", "")).split())
+        markdown = f"# {data.get('title', '')}\n\n{text}".strip()
+        if max_chars is not None and len(markdown) > max_chars:
+            markdown = markdown[:max_chars]
+            truncated = True
+        else:
+            truncated = False
+        return {
+            "page_id": page_id,
+            "selector": selector,
+            "markdown": markdown,
+            "length": len(markdown),
+            "truncated": truncated,
+            "structured": {
+                "title": data.get("title") or None,
+                "description": None,
+                "headings": [{"level": 1, "text": str(data.get("title", ""))}] if data.get("title") else [],
+                "links": [],
+                "text_length": len(text),
+                "word_count": len(text.split()),
+            },
+            "html_was_present": bool(html),
+        }
+
     async def screenshot(self, session_id: str, page_id: str, *, timeout: float | None = None) -> dict[str, Any]:
         if page_id not in self.open_pages:
             raise FakeEngineError(404, "page_not_found", "unknown page")
@@ -316,6 +372,8 @@ class FakeBrowser:
     async def perform_action(
         self, session_id: str, page_id: str, action: dict[str, Any], *, timeout: float | None = None
     ) -> dict[str, Any]:
+        if session_id not in self.sessions:
+            raise FakeEngineError(404, "session_not_found", "unknown session")
         opened = self.open_pages.get(page_id)
         if opened is None or opened["session_id"] != session_id:
             raise FakeEngineError(404, "page_not_found", "unknown page")

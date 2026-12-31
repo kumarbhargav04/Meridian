@@ -1,10 +1,11 @@
 # Meridian — Development Status
 
-Last updated: 2026-12-30 (Phase 3 completed)
+Last updated: 2026-12-30 (Phase 4 completed)
 
 ## Current phase
-- **Phase 4 — Browser Interaction** → next (not started). Last gate: Phase 3 **PASS**
-  (live NVIDIA NIM call **BLOCKED** — no `NVIDIA_API_KEY`; all other tests use a stub transport).
+- **Phase 5 — Multi-Website Research** → next (not started). Last gate: Phase 4 **PASS**
+  (live NVIDIA NIM call **BLOCKED** — no `NVIDIA_API_KEY`; real third-party CAPTCHA **NOT
+  TESTED** — local fixture only).
 
 ## Phase log
 | Phase | Gate | Date | Report | Notes |
@@ -13,7 +14,7 @@ Last updated: 2026-12-30 (Phase 3 completed)
 | 1 — Application Foundation | PASS | 2026-12-29 | `docs/PHASE_1_REPORT.md` | Rust GNU toolchain + WinLibs; 35 pytest, 10 cargo, 11 vitest |
 | 2 — Rust Browser Engine | PASS | 2026-12-29 | `docs/PHASE_2_REPORT.md` | Real Chrome 159 via CDP; 39 pytest (4 real-browser integration), 28 cargo; Obscura BLOCKED |
 | 3 — Python Intelligence Layer | PASS | 2026-12-30 | `docs/PHASE_3_REPORT.md` | Task API + SSE, NIM client, LangGraph 12-node pipeline + SQLite checkpoints/approvals; 118 pytest passed / 1 skipped (live NIM BLOCKED), 28 cargo, 11 vitest |
-| 4 — Browser Interaction | pending | — | — | |
+| 4 — Browser Interaction | PASS | 2026-12-30 | `docs/PHASE_4_REPORT.md` | Engine actions + Python policy/approval gate, challenge detection/manual intervention, New Task/Live Browser/History UI, low-RAM Rust extraction/read-only asset blocking/bounded lifecycle; 176 pytest passed / 1 skipped (live NIM BLOCKED), 43 cargo, 26 vitest |
 | 5 — Multi-Website Research | pending | — | — | |
 | 6 — Extraction & Verification | pending | — | — | |
 | 7 — Voice | pending | — | — | |
@@ -47,6 +48,35 @@ Last updated: 2026-12-30 (Phase 3 completed)
   approve); LLM `llm_calls` metadata only (no prompts/completions/secrets).
 - D13: Prompt-injection channel separation via `<untrusted_content>` envelopes + static system
   prompts; verification is deterministic quote-substring matching against fetched page text.
+- D14: Browser actions validated in Python (strict Pydantic) and Rust (serde/validation); policy
+  gate (allow-list actions/hosts, deterministic risk class) runs before engine calls; consequential
+  actions require an approved `approvals` row (`action_type="browser_action"`), rejection never
+  executes; typed values masked in API/events/detail.
+- D15: CAPTCHA/access challenges are detected deterministically from page snapshot signals only;
+  task → `needs_intervention`, headful Chromium opened for manual user verification, re-check
+  resolves and resumes or source marked unavailable (`source_unavailable`); no solving/bypass.
+- D16: Interactive browser sessions are task-scoped and exclusive with the research worker
+  (`task_busy`); live view returns real engine screenshot/URL; UI pages poll every 2–4 s (backend
+  SSE remains available).
+- D17: Phase 4 review hardening: Enter/Space keys always consequential; low-risk click/paginate
+  targets inspected read-only in the live DOM and escalated when consequential (fail closed);
+  selector-less paginate only follows `rel=next`; approvals bound to action/session/page/URL and
+  navigation blocked while pending; `allowed_hosts` enforced on navigation and final URL;
+  stored action requests scrubbed after settlement; challenge flow pinned to challenged
+  URL/session/page; frontend stale-response guards + disabled picker while busy.
+- D18: Low-RAM browser optimizations (design ideas from MIT-licensed `context-dot-dev/blood-browser`;
+  Chromium CDP remains the runtime): dependency-free Rust HTML→Markdown/structured extractor
+  (bounded 200k default / 500k hard chars, script/style stripped, `http`/`https`/`mailto`/
+  relative links only after stripping whitespace/control chars, Markdown link escaping, raw
+  title/table-cell handling, DOM truncation propagated via `truncated`/`dom_truncated`);
+  optional read-only non-essential asset blocking (`Network.setBlockedURLs` extension patterns
+  for images/fonts/media only, off by default, documented pattern limitation, session
+  reconfigured when `read_only`/`headless` changes); bounded lifecycle (`EngineLimits` defaults
+  4 sessions / 4 pages / 900 s session TTL / 300 s page TTL / 30 s reap interval, clamped env
+  overrides, serialized creation, pre-launch LRU session eviction preferring idle headless
+  sessions and skipping busy ones, LRU page eviction after successful target creation,
+  background idle reaper sparing visible/busy sessions, backend one-shot recovery from evicted
+  page/session including `new_page` session expiry and challenge re-check expiry).
 
 ## Test results
 | Phase | Python (pytest) | Rust (cargo test) | Frontend (vitest) | Other | Result |
@@ -55,6 +85,7 @@ Last updated: 2026-12-30 (Phase 3 completed)
 | 1 | 35 passed | 10 passed | 11 passed | `test_all.ps1` 7/7 | PASS |
 | 2 | 39 passed (4 real Chrome) | 28 passed | 11 passed (unchanged) | fmt + clippy clean | PASS |
 | 3 | 118 passed, 1 skipped (live NIM BLOCKED; 2 real Chrome) | 28 passed | 11 passed | `test_all.ps1` 7/7 (exit 0), frontend build | PASS |
+| 4 | 176 passed, 1 skipped (live NIM BLOCKED; real Chrome integration + engine integration) | 43 passed | 26 passed | `test_all.ps1` 7/7 (exit 0), frontend build | PASS |
 
 ## Environment
 - Python 3.11.9 (system), Node 26.13.0 / npm 11.20.0 (`cmd /c npm`), Git 2.56.0.
@@ -69,7 +100,18 @@ Last updated: 2026-12-30 (Phase 3 completed)
   requirements unknown.
 - **LIVE NIM (Phase 3):** `NVIDIA_API_KEY` not set → live NIM call **BLOCKED** (skipped honestly);
   client/graph tested against a local stub transport.
-- **PROCESS:** independent-review subagent unavailable (free usage limit) → Phase 3 review done as
-  a separate QA/security pass by the implementer; documented in `PHASE_3_REPORT.md` §11.
-- **NEXT:** Phase 4 — Browser Interaction (engine click/type/scroll/wait/forms/pagination,
-  Python action policy gate, live browser UI + approvals, CAPTCHA pause flow).
+- **PROCESS:** independent-review subagent was unavailable in Phase 3 (free usage limit) → review
+  done as a separate QA/security pass by the implementer. Phase 4 independent reviewer subagents
+  completed: implementation review (1 High, 3 Medium, 3 Low → all fixed, tested and re-verified)
+  and low-RAM additions review (6 Medium, 8 Low → all fixed, tested and re-verified before
+  commit; see `.hermes/Handoff.md`, `docs/PHASE_4_REPORT.md` §8/§9/§11).
+- **REAL CAPTCHA (Phase 4):** real third-party CAPTCHA/Cloudflare pages NOT TESTED; local fixture
+  challenge page tested (manual-intervention path, re-check, resume). No solving/bypass code.
+- **LOW-RAM LIMITS (Phase 4):** extractor is a lightweight tag scanner (not a full HTML5 parser);
+  read-only mode/extraction are API/engine features with no UI control yet; asset blocking covers
+  images/fonts/media URL patterns only (pattern-based, off by default, not an access-control
+  boundary; extensionless/unusual asset URLs may load and substring patterns may over-block);
+  visible/headful sessions are never auto-reaped (closed by task cleanup/shutdown); engine
+  lifecycle limits are configurable via `MERIDIAN_ENGINE_*` env vars.
+- **NEXT:** Phase 5 — Multi-Website Research (source adapters, normalized result model, fixture
+  tests + live smoke checks; gated sources reported unavailable).

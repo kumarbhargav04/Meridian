@@ -98,9 +98,12 @@ def create_task(client: TestClient, **extra: Any) -> dict[str, Any]:
     return response.json()
 
 
-def navigate(client: TestClient, task_id: str, url: str, *, visible: bool = False) -> Any:
+def navigate(
+    client: TestClient, task_id: str, url: str, *, visible: bool = False, read_only: bool = False
+) -> Any:
     return client.post(
-        f"/api/tasks/{task_id}/browser/navigate", json={"url": url, "visible": visible}
+        f"/api/tasks/{task_id}/browser/navigate",
+        json={"url": url, "visible": visible, "read_only": read_only},
     )
 
 
@@ -807,3 +810,187 @@ def test_navigation_failure_is_emitted_and_session_kept_for_retry(tmp_path: Path
         ok = navigate(client, task_id, HOME)
         assert ok.status_code == 200
         assert client.get(f"/api/tasks/{task_id}").json()["status"] == "running"
+
+
+def test_read_only_navigation_blocks_non_essential_assets_and_reconfigures(tmp_path: Path) -> None:
+    with api_app(tmp_path) as (client, browser, _app):
+        task_id = create_task(client)["id"]
+        first = navigate(client, task_id, HOME, read_only=True)
+        assert first.status_code == 200, first.text
+        body = first.json()
+        assert body["read_only"] is True
+        first_sid = body["session_id"]
+        assert browser.sessions[first_sid]["block_non_essential_assets"] is True
+        live = client.get(f"/api/tasks/{task_id}/browser/live").json()
+        assert live["read_only"] is True
+        started = [e for e in events(client, task_id) if e["type"] == "browser.session_started"]
+        assert started[-1]["payload"]["read_only"] is True
+        assert started[-1]["payload"]["block_non_essential_assets"] is True
+        navigated = [e for e in events(client, task_id) if e["type"] == "browser.navigated"]
+        assert navigated[-1]["payload"]["read_only"] is True
+
+        # Switching out of read-only mode reconfigures the session (old session closed).
+        second = navigate(client, task_id, RESULTS, read_only=False)
+        assert second.status_code == 200, second.text
+        second_body = second.json()
+        assert second_body["read_only"] is False
+        assert second_body["session_id"] != first_sid
+        assert first_sid not in browser.sessions
+        assert browser.sessions[second_body["session_id"]]["block_non_essential_assets"] is False
+        closed = [e for e in events(client, task_id) if e["type"] == "browser.session_closed"]
+        assert closed[-1]["payload"]["reason"] == "session_reconfigured"
+        assert client.get(f"/api/tasks/{task_id}/browser/live").json()["read_only"] is False
+
+
+def test_extract_endpoint_returns_lean_markdown_and_structured_metadata(tmp_path: Path) -> None:
+    with api_app(tmp_path) as (client, browser, _app):
+        task_id = create_task(client)["id"]
+        missing = client.post(f"/api/tasks/{task_id}/browser/extract", json={})
+        assert missing.status_code == 409
+        assert missing.json()["error"]["code"] == "no_active_page"
+        assert navigate(client, task_id, HOME).status_code == 200
+        live = client.get(f"/api/tasks/{task_id}/browser/live").json()
+
+        response = client.post(
+            f"/api/tasks/{task_id}/browser/extract", json={"selector": "body", "max_chars": 40}
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["page_id"] == live["page_id"]
+        assert body["markdown"].startswith("# Interaction Home")
+        assert len(body["markdown"]) <= 40
+        assert body["length"] == len(body["markdown"])
+        assert body["truncated"] is True
+        assert body["structured"]["title"] == "Interaction Home"
+        assert body["structured"]["word_count"] > 0
+        assert ("extract", {"selector": "body", "max_chars": 40}) in browser.calls
+        extracted = [e for e in events(client, task_id) if e["type"] == "browser.extracted"]
+        assert extracted and extracted[-1]["payload"]["selector"] == "body"
+        assert extracted[-1]["payload"]["length"] == body["length"]
+        assert extracted[-1]["payload"]["truncated"] is True
+        assert extracted[-1]["payload"]["word_count"] == body["structured"]["word_count"]
+
+        assert (
+            client.post(f"/api/tasks/{task_id}/browser/extract", json={"max_chars": 0}).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                f"/api/tasks/{task_id}/browser/extract", json={"selector": "x" * 401}
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                f"/api/tasks/{task_id}/browser/extract", json={"unexpected": True}
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post("/api/tasks/task-missing/browser/extract", json={}).status_code == 404
+        )
+
+        # Engine-side selector validation failure (e.g. invalid CSS syntax) maps to an
+        # honest 422 rather than a 500.
+        original_extract = browser.extract
+
+        async def rejecting_extract(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            raise FakeEngineError(400, "invalid_configuration", "invalid CSS selector")
+
+        browser.extract = rejecting_extract
+        invalid = client.post(f"/api/tasks/{task_id}/browser/extract", json={"selector": "["})
+        assert invalid.status_code == 422, invalid.text
+        assert invalid.json()["error"]["code"] == "invalid_selector"
+        browser.extract = original_extract
+
+        # Evicted page: honest 409 and the stale page reference is cleared.
+        browser.open_pages.clear()
+        expired = client.post(f"/api/tasks/{task_id}/browser/extract", json={})
+        assert expired.status_code == 409
+        assert expired.json()["error"]["code"] == "page_expired"
+        assert client.get(f"/api/tasks/{task_id}/browser/live").json()["active"] is False
+
+        # Evicted session: honest 409 and the dead session state is closed.
+        assert navigate(client, task_id, HOME).status_code == 200
+        sid = client.get(f"/api/tasks/{task_id}/browser/live").json()["session_id"]
+        browser.sessions.pop(sid)
+        browser.open_pages.clear()
+        gone = client.post(f"/api/tasks/{task_id}/browser/extract", json={})
+        assert gone.status_code == 409
+        assert gone.json()["error"]["code"] == "session_expired"
+        assert client.get(f"/api/tasks/{task_id}/browser/live").json()["active"] is False
+
+
+def test_navigation_recovers_from_evicted_page_or_session(tmp_path: Path) -> None:
+    with api_app(tmp_path) as (client, browser, _app):
+        task_id = create_task(client)["id"]
+        first = navigate(client, task_id, HOME)
+        assert first.status_code == 200
+        first_sid = first.json()["session_id"]
+        first_page = first.json()["page_id"]
+
+        # Bounded page cleanup closed the page while the session is still alive.
+        browser.open_pages.clear()
+        second = navigate(client, task_id, RESULTS)
+        assert second.status_code == 200, second.text
+        assert second.json()["session_id"] == first_sid
+        assert second.json()["page_id"] != first_page
+        assert second.json()["title"] == "Search Results"
+
+        # Bounded session cleanup closed the whole session: a fresh session is started.
+        browser.sessions.pop(first_sid)
+        browser.open_pages.clear()
+        third = navigate(client, task_id, HOME)
+        assert third.status_code == 200, third.text
+        new_sid = third.json()["session_id"]
+        assert new_sid != first_sid
+        assert new_sid in browser.sessions
+        types = event_types(client, task_id)
+        assert "browser.session_closed" in types and "browser.session_started" in types
+        closed = [e for e in events(client, task_id) if e["type"] == "browser.session_closed"]
+        assert any(e["payload"].get("reason") == "session_expired" for e in closed)
+
+        # Cleared page (page_id None) followed by session expiry: new_page itself raises
+        # session_not_found and must still trigger one fresh-session attempt.
+        assert navigate(client, task_id, HOME).status_code == 200
+        sid = client.get(f"/api/tasks/{task_id}/browser/live").json()["session_id"]
+        browser.open_pages.clear()
+        expired_extract = client.post(f"/api/tasks/{task_id}/browser/extract", json={})
+        assert expired_extract.status_code == 409
+        assert expired_extract.json()["error"]["code"] == "page_expired"
+        browser.sessions.pop(sid, None)
+        fourth = navigate(client, task_id, RESULTS)
+        assert fourth.status_code == 200, fourth.text
+        assert fourth.json()["session_id"] != sid
+        assert fourth.json()["title"] == "Search Results"
+
+
+def test_challenge_recheck_handles_expired_page_and_session(tmp_path: Path) -> None:
+    with api_app(tmp_path) as (client, browser, _app):
+        interaction = _app.state.tasks.interaction
+
+        # The challenged page was closed by lifecycle cleanup -> 409 page_expired and the
+        # stale page reference is cleared (no raw 500).
+        page_task = create_task(client)["id"]
+        assert navigate(client, page_task, CAPTCHA).status_code == 200
+        visible = client.post(f"/api/tasks/{page_task}/challenge/visible")
+        assert visible.status_code == 200, visible.text
+        page_state = interaction._states[page_task]
+        browser.open_pages.pop(page_state.page_id, None)
+        expired = client.post(f"/api/tasks/{page_task}/challenge/recheck")
+        assert expired.status_code == 409, expired.text
+        assert expired.json()["error"]["code"] == "page_expired"
+        assert page_state.page_id is None
+
+        # The challenged session itself expired -> 409 session_expired and state closed.
+        session_task = create_task(client)["id"]
+        assert navigate(client, session_task, CAPTCHA).status_code == 200
+        visible2 = client.post(f"/api/tasks/{session_task}/challenge/visible")
+        assert visible2.status_code == 200, visible2.text
+        session_state = interaction._states[session_task]
+        browser.sessions.pop(session_state.session_id, None)
+        browser.open_pages.clear()
+        gone = client.post(f"/api/tasks/{session_task}/challenge/recheck")
+        assert gone.status_code == 409, gone.text
+        assert gone.json()["error"]["code"] == "session_expired"
+        assert client.get(f"/api/tasks/{session_task}/browser/live").json()["active"] is False

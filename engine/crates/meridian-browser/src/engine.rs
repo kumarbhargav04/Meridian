@@ -178,7 +178,8 @@ pub const ALLOWED_KEYS: [&str; 18] = [
     "d",
 ];
 
-fn validate_selector(selector: &str) -> Result<(), EngineError> {
+/// Validate a CSS selector (bounded length, no control characters, non-empty).
+pub fn validate_selector(selector: &str) -> Result<(), EngineError> {
     if selector.chars().any(|c| c.is_control() || c == '\0') {
         return Err(EngineError::InvalidConfiguration(
             "selector contains control characters".into(),
@@ -422,6 +423,13 @@ pub trait BrowserEngine: Send + Sync {
 
     /// Close every page and terminate the browser process.
     async fn close(&mut self) -> Result<(), EngineError>;
+
+    /// Close pages that have been idle for at least `max_idle_seconds` and return
+    /// their page ids (low-RAM lifecycle cleanup). Engines without idle-page tracking
+    /// return an empty list.
+    async fn reap_idle_pages(&mut self, _max_idle_seconds: u64) -> Vec<String> {
+        Vec::new()
+    }
 
     /// Optional raw CDP event stream (Chromium only).
     fn subscribe_cdp(&self) -> Option<broadcast::Receiver<CdpEvent>> {

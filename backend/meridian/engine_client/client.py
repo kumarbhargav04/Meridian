@@ -97,6 +97,7 @@ class EngineClient:
         engine: str = "chromium",
         headless: bool = True,
         stealth_compatibility_mode: bool = False,
+        block_non_essential_assets: bool = False,
         timeout: float | None = 60.0,
     ) -> dict[str, Any]:
         data = await self._request(
@@ -106,6 +107,7 @@ class EngineClient:
                 "engine": engine,
                 "headless": headless,
                 "stealth_compatibility_mode": stealth_compatibility_mode,
+                "block_non_essential_assets": block_non_essential_assets,
             },
             timeout=timeout,
         )
@@ -211,6 +213,29 @@ class EngineClient:
             timeout=timeout,
         )
         return self._require_dict(data, "dom")
+
+    async def extract(
+        self,
+        session_id: str,
+        page_id: str,
+        *,
+        selector: str | None = None,
+        max_chars: int | None = None,
+        timeout: float | None = 60.0,
+    ) -> dict[str, Any]:
+        """Lean Rust HTML-to-Markdown + structured extraction for the rendered page."""
+        body: dict[str, Any] = {}
+        if selector is not None:
+            body["selector"] = selector
+        if max_chars is not None:
+            body["max_chars"] = max_chars
+        data = await self._request(
+            "POST",
+            f"/v1/sessions/{session_id}/pages/{page_id}/extract",
+            json_body=body,
+            timeout=timeout,
+        )
+        return self._require_dict(data, "extract")
 
     async def accessibility(
         self, session_id: str, page_id: str, *, timeout: float | None = 60.0

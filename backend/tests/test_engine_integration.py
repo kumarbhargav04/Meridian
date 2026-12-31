@@ -170,6 +170,28 @@ async def test_chromium_session_lifecycle(
         await engine.dom(session_id, "page-1", max_chars=0)
     assert zero.value.status_code == 400
 
+    # Lean Rust extraction: HTML -> Markdown + structured metadata (low-RAM optimization).
+    extracted = await engine.extract(session_id, "page-1")
+    assert extracted["page_id"] == "page-1"
+    assert extracted["markdown"].startswith("# Hello Fixture")
+    assert "local test page" in extracted["markdown"]
+    assert extracted["length"] == len(extracted["markdown"])
+    assert extracted["truncated"] is False
+    assert extracted["structured"]["title"] == "Meridian Fixture"
+    assert extracted["structured"]["headings"][0] == {"level": 1, "text": "Hello Fixture"}
+    assert extracted["structured"]["word_count"] > 0
+    scoped_extract = await engine.extract(session_id, "page-1", selector="p#note", max_chars=5)
+    assert scoped_extract["selector"] == "p#note"
+    assert scoped_extract["truncated"] is True
+    assert scoped_extract["markdown"] == "local"
+    with pytest.raises(EngineHTTPError) as extract_missing:
+        await engine.extract(session_id, "page-1", selector="#does-not-exist")
+    assert extract_missing.value.status_code == 404
+    assert extract_missing.value.code == "element_not_found"
+    with pytest.raises(EngineHTTPError) as extract_zero:
+        await engine.extract(session_id, "page-1", max_chars=0)
+    assert extract_zero.value.status_code == 400
+
     # Accessibility tree from Chromium's real AX tree.
     ax = await engine.accessibility(session_id, "page-1")
     nodes = ax["tree"]["nodes"]
@@ -288,3 +310,153 @@ def Path_exists(path: str | None) -> bool:  # noqa: N802 - tiny helper
     from pathlib import Path
 
     return bool(path) and Path(path).is_file()
+
+
+async def test_read_only_asset_blocking_keeps_html_css_and_js(engine: EngineClient) -> None:
+    requested: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - stdlib naming
+            requested.append(self.path)
+            if self.path == "/":
+                body = (
+                    b"<!doctype html><html><head><title>Assets</title>"
+                    b"<link rel='stylesheet' href='/style.css'></head>"
+                    b"<body><h1>Assets</h1><img src='/asset.png'>"
+                    b"<script>window.__loaded = true;</script></body></html>"
+                )
+                content_type = "text/html; charset=utf-8"
+            elif self.path == "/style.css":
+                body = b"h1 { color: rgb(1, 2, 3); }"
+                content_type = "text/css"
+            elif self.path == "/asset.png":
+                body = PNG_MAGIC + b"\x00" * 16
+                content_type = "image/png"
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        plain = await engine.create_session()
+        assert plain["block_non_essential_assets"] is False
+        plain_page = await engine.new_page(plain["session_id"], url=f"{base}/")
+        await asyncio.sleep(0.2)
+        assert "/asset.png" in requested
+        assert "/style.css" in requested
+        await engine.close_session(plain["session_id"])
+
+        requested.clear()
+        blocked = await engine.create_session(block_non_essential_assets=True)
+        assert blocked["block_non_essential_assets"] is True
+        blocked_page = await engine.new_page(blocked["session_id"], url=f"{base}/")
+        await asyncio.sleep(0.3)
+        assert "/asset.png" not in requested
+        assert "/style.css" in requested
+        session_id, page_id = blocked["session_id"], blocked_page["page_id"]
+        assert await engine.evaluate(session_id, page_id, "document.querySelector('h1').textContent") == "Assets"
+        assert await engine.evaluate(session_id, page_id, "window.__loaded") is True
+        assert (
+            await engine.evaluate(
+                session_id, page_id, "getComputedStyle(document.querySelector('h1')).color"
+            )
+            == "rgb(1, 2, 3)"
+        )
+        await engine.close_session(session_id)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+async def test_low_ram_session_and_page_lifecycle_bounds(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = make_settings(tmp_path, engine_allow_private_hosts=True)
+    if not settings.resolved_engine_bin.is_file():
+        pytest.skip(f"engine binary not built at {settings.resolved_engine_bin}")
+    monkeypatch.setenv("MERIDIAN_ENGINE_MAX_SESSIONS", "2")
+    monkeypatch.setenv("MERIDIAN_ENGINE_MAX_PAGES_PER_SESSION", "2")
+    monkeypatch.setenv("MERIDIAN_ENGINE_SESSION_IDLE_TTL_SECONDS", "4")
+    monkeypatch.setenv("MERIDIAN_ENGINE_PAGE_IDLE_TTL_SECONDS", "1")
+    monkeypatch.setenv("MERIDIAN_ENGINE_REAP_INTERVAL_SECONDS", "1")
+    supervisor = EngineSupervisor(settings)
+    try:
+        await supervisor.start()
+    except EngineStartError as exc:
+        pytest.skip(f"engine could not start: {exc}")
+    try:
+        client = supervisor.build_client(default_timeout=30.0)
+        health = await client.health()
+        if not health.get("browser", {}).get("found"):
+            pytest.skip("no Chromium-based browser installed on this machine")
+        assert health["limits"] == {
+            "max_sessions": 2,
+            "max_pages_per_session": 2,
+            "session_idle_ttl_seconds": 4,
+            "page_idle_ttl_seconds": 1,
+            "reap_interval_seconds": 1,
+        }
+
+        # Max sessions bound: creating a third session evicts the least-recently-active one.
+        first = await client.create_session()
+        second = await client.create_session()
+        third = await client.create_session()
+        open_ids = {item["session_id"] for item in await client.list_sessions()}
+        assert len(open_ids) == 2
+        assert first["session_id"] not in open_ids
+        assert {second["session_id"], third["session_id"]} == open_ids
+        with pytest.raises(EngineHTTPError) as evicted_session:
+            await client.get_session(first["session_id"])
+        assert evicted_session.value.status_code == 404
+        assert evicted_session.value.code == "session_not_found"
+
+        # Max pages bound: the oldest page is closed when a session exceeds its limit.
+        sid = third["session_id"]
+        page_one = await client.new_page(sid)
+        page_two = await client.new_page(sid)
+        page_three = await client.new_page(sid)
+        with pytest.raises(EngineHTTPError) as evicted_page:
+            await client.get_page(sid, page_one["page_id"])
+        assert evicted_page.value.status_code == 404
+        assert evicted_page.value.code == "page_not_found"
+        assert (await client.get_page(sid, page_two["page_id"]))["page_id"] == page_two["page_id"]
+        assert (await client.get_page(sid, page_three["page_id"]))["page_id"] == page_three["page_id"]
+
+        # Idle page cleanup: pages idle beyond page_idle_ttl_seconds are closed automatically.
+        deadline = asyncio.get_running_loop().time() + 8.0
+        pages_left = 2
+        while asyncio.get_running_loop().time() < deadline:
+            sessions = {item["session_id"]: item for item in await client.list_sessions()}
+            if sid in sessions:
+                pages_left = sessions[sid]["browser"]["pages"]
+                if pages_left == 0:
+                    break
+            await asyncio.sleep(0.2)
+        assert pages_left == 0
+        assert sid in {item["session_id"] for item in await client.list_sessions()}
+        with pytest.raises(EngineHTTPError) as idle_page:
+            await client.get_page(sid, page_two["page_id"])
+        assert idle_page.value.code == "page_not_found"
+
+        # Idle session cleanup: sessions idle beyond session_idle_ttl_seconds are closed.
+        deadline = asyncio.get_running_loop().time() + 10.0
+        while asyncio.get_running_loop().time() < deadline:
+            if not await client.list_sessions():
+                break
+            await asyncio.sleep(0.2)
+        assert await client.list_sessions() == []
+        assert (await client.health())["sessions_open"] == 0
+    finally:
+        await supervisor.stop()
