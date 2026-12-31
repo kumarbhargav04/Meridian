@@ -562,3 +562,60 @@ no visible window for manual CAPTCHA handoff).
   Backend `navigate` uses one two-attempt loop over `navigate`/`new_page` for `page_not_found`
   and `session_not_found`; `recheck_challenge` clears/closes stale state on expiry (409);
   `extract`/actions map expired pages/sessions to honest 409s.
+
+## 16. Phase 5 multi-website research
+- **Shared normalized result model:** `backend/meridian/research/models.py` defines
+  `ResearchResult` (required normalized fields: `source`, `adapter`, `url`, `canonical_url`,
+  `title`, `snippet`, `content`, `retrieved_at`, `evidence`, `status`, `error`, `metadata`,
+  `content_hash`, `http_status`) and `Evidence{text, source_url, kind, retrieved_at}`. Statuses:
+  `ok`, `source_unavailable` (`display_status="Source Unavailable"`, empty content/evidence, no
+  hash) and `failed`. `ok_result` computes `content_hash` (sha256 of stripped content), bounds
+  title/snippet/content/evidence, and adapters validate all excerpts through `make_evidence`.
+- **Adapters (`backend/meridian/research/`):**
+  - `general.py` (`general_web`): browser-rendered path through the task's real Chromium
+    session (`ResearchDeps.browser_fetch`: `new_page` + `CHALLENGE_SNAPSHOT_SCRIPT` +
+    deterministic `detect_challenge`, page closed in `finally`). The final URL after redirects is
+    re-validated against URL policy (loopback/private/metadata rejected, fixture override
+    respected). Challenges → Source Unavailable; URL-policy block (`invalid_url`) → Source
+    Unavailable with `BLOCKED`; empty rendered text → Source Unavailable; other engine failures
+    → failed. Content bounded by `task_page_text_limit`; `http_status` is unknown (`None`) for
+    browser-rendered pages.
+  - `github.py` (`github`): public REST API `/repos/{owner}/{repo}` + `/readme` raw, or
+    `/search/repositories` for `type=repositories` searches; only repository root URLs are
+    claimed (issues/blob/tree/other GitHub subpages fall back to browser-rendered general web).
+    Optional `GITHUB_TOKEN` bearer,
+    `X-GitHub-Api-Version: 2022-11-28`; 401/403/404/410/429/451 (incl. rate limit) → Source
+    Unavailable; 5xx → failed; missing README stays ok with `readme_status` metadata.
+  - `youtube.py` (`youtube`): documented public oEmbed metadata + browser-rendered public watch
+    page (`watch`, `youtu.be`, `shorts`, `embed`, `live` video IDs); no unofficial transcript
+    endpoints, no login/consent bypass; challenge/empty page/oEmbed 4xx → Source Unavailable.
+  - `reddit.py` (`reddit`): public `.json` endpoints (post with top comments, subreddit hot,
+    search) with descriptive User-Agent and `Accept: application/json`; 401/403/404/410/429/451,
+    non-JSON block pages and removed/empty posts → Source Unavailable; 5xx → failed.
+  - `x_adapter.py` (`x`): documented X API v2 `GET /2/tweets/{id}` with author expansion and
+    public metrics, bearer token from `X_BEARER_TOKEN`; no token or non-post URL → Source
+    Unavailable without any network call; 401/403/404/429/451 → Source Unavailable.
+- **Registry (`registry.py`):** `AdapterRegistry` routes URL → specialized adapter or general web
+  fallback (`adapter_for`), exposes metadata without secrets (`describe()`), and converts
+  `SourceUnavailableError`/`SourceFetchError`/unexpected exceptions into honest normalized
+  results (cancellation propagates). `GET /api/settings` includes `research` adapter metadata and
+  token-configured booleans (never secret values).
+- **Workflow integration (`agents/graph.py`):** new `research` node runs platform adapters
+  (GitHub/YouTube/Reddit/X) before `observation`, which runs the browser-rendered general web
+  path; both write through shared `record_research_result` (persist `visited_pages` with
+  `source_adapter`/`source`/`snippet`; emit `page.fetching`/`page.fetched`/`page.failed`/
+  `research.result` and `source.unavailable`; loaded results feed extraction/verification).
+  Recovery returns to `research`. Full normalized results (including evidence) are stored in
+  `tasks.result_json["research_results"]`; report marks unavailable/blocked sources and adapter
+  provenance. If every attempted source is unavailable/failed the task still fails honestly with
+  `no page could be fetched: ... Source Unavailable ...`.
+- **Persistence:** migration `0004_phase5_research` adds nullable `source_adapter`, `source`,
+  `snippet` to `visited_pages`; `VisitedPage` model and task repository return them.
+- **Config:** `GITHUB_TOKEN`, `X_BEARER_TOKEN` (SecretStr, env/.env only) and
+  `RESEARCH_HTTP_TIMEOUT_SECONDS` (default 20 s, 1–120).
+- **Tests:** fixture suites `test_research_adapters.py` (normalized model, routing, per-adapter
+  success/unavailable/failure/bounds, no secret leakage), `test_research_workflow.py` (graph with
+  all adapters, mixed general/platform sources, all-unavailable honest failure, settings API),
+  `test_research_integration.py` (real Rust engine + Chromium: JS-rendered fixture page verified,
+  fixture challenge reported Source Unavailable), and opt-in `test_live_research.py`
+  (`MERIDIAN_RUN_LIVE_RESEARCH=1`; honesty invariants for real network calls, default skipped).

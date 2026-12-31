@@ -61,11 +61,13 @@ class TaskRunner:
         *,
         nim_transport: Any = None,
         browser_provider: Any = None,
+        research_transport: Any = None,
     ) -> None:
         self._settings = settings
         self._session_factory = session_factory
         self._supervisor = supervisor
         self._browser_override = browser_provider
+        self._research_transport = research_transport
         self._nim = NimClient(settings, transport=nim_transport, on_call=self._on_llm_call)
         self.hub = TaskEventHub()
         self.interaction = BrowserInteractionService(
@@ -577,6 +579,7 @@ class TaskRunner:
             control=control,
             browser_provider=self._browser_provider,
             allow_private_urls=self._settings.engine_allow_private_hosts,
+            http_transport=self._research_transport,
         )
         graph = build_graph(deps, checkpointer)
         config: dict[str, Any] = {

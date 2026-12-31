@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from meridian.db.audit import write_audit
 from meridian.db.models import Setting
+from meridian.research import build_registry
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -59,6 +60,12 @@ async def read_settings(request: Request) -> dict[str, Any]:
             "base_url": settings.nvidia_base_url,
             "fallback_models": settings.nvidia_fallbacks,
             "timeout_seconds": settings.nvidia_timeout_seconds,
+        },
+        "research": {
+            "adapters": build_registry().describe(),
+            "github_configured": settings.github_configured,
+            "x_configured": settings.x_configured,
+            "http_timeout_seconds": settings.research_http_timeout_seconds,
         },
         "server": {
             "environment": settings.app_env,

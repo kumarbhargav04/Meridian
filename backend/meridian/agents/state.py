@@ -23,6 +23,9 @@ class ResearchState(TypedDict, total=False):
     selected_sites: list[dict[str, Any]]
     pending_sites: list[dict[str, Any]]
     visited: list[dict[str, Any]]
+    research_results: list[dict[str, Any]]
+    round_attempted: int
+    round_fetched: int
     extracted_urls: list[str]
     extraction_errors: list[str]
     claims: list[dict[str, Any]]

@@ -11,6 +11,57 @@ Notes, observations, and changes per session (formatted like `CHANGELOG.md`). Da
   - `Fix: handle empty model list`
   - `Feat: add task pause endpoint`
 
+## [2026-12-31] — Phase 5 complete: Multi-Website Research
+### Added / Changed
+- New `backend/meridian/research/` package: normalized `ResearchResult`/`Evidence` model, bounded
+  HTTP helpers/client (configurable timeout, UA), adapters for general web (browser-rendered real
+  Chromium with final-URL policy re-check, challenge/empty → Source Unavailable), GitHub (public
+  REST `/repos` + raw README + `/search/repositories`, exact root URLs only, optional
+  `GITHUB_TOKEN`), YouTube (public oEmbed + rendered watch page, no unofficial transcript
+  scraping), Reddit (public `.json` post/listing/search, descriptive UA, 403/429/non-JSON → Source
+  Unavailable), X (documented API v2 `GET /2/tweets/{id}`, optional `X_BEARER_TOKEN`, no-token and
+  non-post → Source Unavailable with zero network calls), and registry routing/describe/honest
+  error conversion.
+- Workflow: new `research` node before `observation` (13 nodes); shared result persistence emits
+  `page.fetching`/`page.fetched`/`page.failed`/`research.result`/`source.unavailable`; visited
+  pages gain `source_adapter`/`source`/`snippet`; full normalized results + evidence stored in
+  `tasks.result_json["research_results"]`; report lists adapter provenance and unavailable/blocked
+  counts; all-failed still fails honestly at `observation`; recovery returns to `research`.
+- Migration `0004_phase5_research`; `GITHUB_TOKEN`, `X_BEARER_TOKEN` (SecretStr), and
+  `RESEARCH_HTTP_TIMEOUT_SECONDS` settings; `/api/settings` research adapter metadata (booleans
+  only, no secrets); injectable `research_transport` for deterministic API tests.
+- Tests: `test_research_adapters.py` (34), `test_research_workflow.py` (6),
+  `test_research_integration.py` (real engine + Chromium: JS-rendered evidence verified, fixture
+  challenge → Source Unavailable), opt-in `test_live_research.py`; split Phase 4 low-RAM lifecycle
+  integration test into deterministic LRU + idle-reaper tests. Updated `test_graph_workflow.py`
+  expected node order.
+- Docs: `docs/PHASE_5_REPORT.md`; `docs/PHASE_PLAN.md` Phase 5 checkboxes; `README.md`;
+  `.env.example`; `.hermes/ARCHITECTURE.md` §16, `SECURITY.md`, `TEST_PLAN.md` §9,
+  `DEVELOPMENT_STATUS.md`, `CHANGELOG.md`.
+
+### Verification
+- Full gate `scripts/test_all.ps1` → exit 0, 7/7 PASS: Rust fmt/clippy clean + cargo test
+  **43 passed** (27 + 16) + build; pytest **218 passed, 3 skipped** (live NIM BLOCKED; opt-in live
+  research skipped ×2); vitest **6 files / 26 passed**; frontend typecheck + production build.
+- Focused research suites: 41 passed (34 adapter + 6 workflow + 1 real-Chromium integration).
+- Opt-in live smoke (`MERIDIAN_RUN_LIVE_RESEARCH=1`): 2 passed — GitHub repo/search ok (HTTP 200,
+  evidence), Reddit `.json` HTTP 403 → Source Unavailable, X no-token → Source Unavailable,
+  general web real Chromium `example.com` ok (917 chars).
+- QA/security review pass by implementer (independent subagent UNAVAILABLE due to provider free
+  usage limit): 2 Medium + 3 Low findings fixed and re-tested (redirect final-URL policy block,
+  GitHub subpage routing fallback, empty general page honesty/http_status, dead code, duplicate
+  final URL dedupe).
+
+### Blocked / not tested
+- Independent reviewer subagent **UNAVAILABLE** (provider `Free usage limit reached`).
+- Live NVIDIA NIM still **BLOCKED** (no `NVIDIA_API_KEY`).
+- Live Reddit success **BLOCKED** from this network (HTTP 403); X live API **NOT TESTED** (no
+  `X_BEARER_TOKEN`); real YouTube watch-page rendering **NOT TESTED** live (fixtures + real
+  Chromium paths tested); `.hermes/Prompt.md` still truncated at line 932.
+
+### Next
+- Phase 6 — Extraction and Verification.
+
 ## [2026-12-30] — Phase 4 complete: Browser Interaction + low-RAM browser optimizations
 ### Added / Changed
 - Rust engine actions (`BrowserAction` 9 variants, validation, CDP/JS helpers, typed errors,

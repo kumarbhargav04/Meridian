@@ -12,6 +12,7 @@ import asyncio
 import threading
 from collections.abc import AsyncIterator, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Tuple
 
 import pytest
 
@@ -380,32 +381,47 @@ async def test_read_only_asset_blocking_keeps_html_css_and_js(engine: EngineClie
         server.server_close()
 
 
-async def test_low_ram_session_and_page_lifecycle_bounds(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    settings = make_settings(tmp_path, engine_allow_private_hosts=True)
+async def _start_limited_engine(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, limits: dict[str, str]
+) -> Tuple[EngineSupervisor, EngineClient]:
     if not settings.resolved_engine_bin.is_file():
         pytest.skip(f"engine binary not built at {settings.resolved_engine_bin}")
-    monkeypatch.setenv("MERIDIAN_ENGINE_MAX_SESSIONS", "2")
-    monkeypatch.setenv("MERIDIAN_ENGINE_MAX_PAGES_PER_SESSION", "2")
-    monkeypatch.setenv("MERIDIAN_ENGINE_SESSION_IDLE_TTL_SECONDS", "4")
-    monkeypatch.setenv("MERIDIAN_ENGINE_PAGE_IDLE_TTL_SECONDS", "1")
-    monkeypatch.setenv("MERIDIAN_ENGINE_REAP_INTERVAL_SECONDS", "1")
+    for key, value in limits.items():
+        monkeypatch.setenv(key, value)
     supervisor = EngineSupervisor(settings)
     try:
         await supervisor.start()
     except EngineStartError as exc:
         pytest.skip(f"engine could not start: {exc}")
+    client = supervisor.build_client(default_timeout=30.0)
+    health = await client.health()
+    if not health.get("browser", {}).get("found"):
+        await supervisor.stop()
+        pytest.skip("no Chromium-based browser installed on this machine")
+    return supervisor, client
+
+
+async def test_low_ram_session_and_page_lifecycle_bounds(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = make_settings(tmp_path, engine_allow_private_hosts=True)
+    # Long idle TTLs so the reaper never races the LRU eviction assertions; idle cleanup is
+    # exercised in its own test with short TTLs below.
+    limits = {
+        "MERIDIAN_ENGINE_MAX_SESSIONS": "2",
+        "MERIDIAN_ENGINE_MAX_PAGES_PER_SESSION": "2",
+        "MERIDIAN_ENGINE_SESSION_IDLE_TTL_SECONDS": "120",
+        "MERIDIAN_ENGINE_PAGE_IDLE_TTL_SECONDS": "120",
+        "MERIDIAN_ENGINE_REAP_INTERVAL_SECONDS": "1",
+    }
+    supervisor, client = await _start_limited_engine(settings, monkeypatch, limits)
     try:
-        client = supervisor.build_client(default_timeout=30.0)
         health = await client.health()
-        if not health.get("browser", {}).get("found"):
-            pytest.skip("no Chromium-based browser installed on this machine")
         assert health["limits"] == {
             "max_sessions": 2,
             "max_pages_per_session": 2,
-            "session_idle_ttl_seconds": 4,
-            "page_idle_ttl_seconds": 1,
+            "session_idle_ttl_seconds": 120,
+            "page_idle_ttl_seconds": 120,
             "reap_interval_seconds": 1,
         }
 
@@ -433,10 +449,31 @@ async def test_low_ram_session_and_page_lifecycle_bounds(
         assert evicted_page.value.code == "page_not_found"
         assert (await client.get_page(sid, page_two["page_id"]))["page_id"] == page_two["page_id"]
         assert (await client.get_page(sid, page_three["page_id"]))["page_id"] == page_three["page_id"]
+    finally:
+        await supervisor.stop()
 
-        # Idle page cleanup: pages idle beyond page_idle_ttl_seconds are closed automatically.
-        deadline = asyncio.get_running_loop().time() + 8.0
-        pages_left = 2
+
+async def test_low_ram_idle_reaper_closes_pages_then_session(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = make_settings(tmp_path, engine_allow_private_hosts=True)
+    limits = {
+        "MERIDIAN_ENGINE_MAX_SESSIONS": "2",
+        "MERIDIAN_ENGINE_MAX_PAGES_PER_SESSION": "2",
+        "MERIDIAN_ENGINE_SESSION_IDLE_TTL_SECONDS": "6",
+        "MERIDIAN_ENGINE_PAGE_IDLE_TTL_SECONDS": "1",
+        "MERIDIAN_ENGINE_REAP_INTERVAL_SECONDS": "1",
+    }
+    supervisor, client = await _start_limited_engine(settings, monkeypatch, limits)
+    try:
+        session = await client.create_session()
+        sid = session["session_id"]
+        page = await client.new_page(sid)
+
+        # Idle page cleanup: a page idle beyond page_idle_ttl_seconds is closed while the
+        # session itself (longer TTL) stays open.
+        deadline = asyncio.get_running_loop().time() + 5.0
+        pages_left = 1
         while asyncio.get_running_loop().time() < deadline:
             sessions = {item["session_id"]: item for item in await client.list_sessions()}
             if sid in sessions:
@@ -447,11 +484,11 @@ async def test_low_ram_session_and_page_lifecycle_bounds(
         assert pages_left == 0
         assert sid in {item["session_id"] for item in await client.list_sessions()}
         with pytest.raises(EngineHTTPError) as idle_page:
-            await client.get_page(sid, page_two["page_id"])
+            await client.get_page(sid, page["page_id"])
         assert idle_page.value.code == "page_not_found"
 
-        # Idle session cleanup: sessions idle beyond session_idle_ttl_seconds are closed.
-        deadline = asyncio.get_running_loop().time() + 10.0
+        # Idle session cleanup: the now-idle session is closed after its TTL.
+        deadline = asyncio.get_running_loop().time() + 12.0
         while asyncio.get_running_loop().time() < deadline:
             if not await client.list_sessions():
                 break

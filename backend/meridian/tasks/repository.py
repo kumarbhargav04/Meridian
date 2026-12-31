@@ -287,6 +287,7 @@ def add_visited_page(factory: SessionFactory, task_id: str, **fields: Any) -> di
             "id": row.id, "task_id": row.task_id, "url": row.url, "final_url": row.final_url,
             "title": row.title, "status": row.status, "text_excerpt": row.text_excerpt,
             "text_length": row.text_length, "content_hash": row.content_hash, "error": row.error,
+            "source_adapter": row.source_adapter, "source": row.source, "snippet": row.snippet,
             "fetched_at": iso(row.fetched_at),
         }
 
@@ -300,7 +301,9 @@ def list_visited_pages(factory: SessionFactory, task_id: str) -> list[dict[str, 
             {
                 "id": r.id, "url": r.url, "final_url": r.final_url, "title": r.title, "status": r.status,
                 "text_excerpt": r.text_excerpt, "text_length": r.text_length,
-                "content_hash": r.content_hash, "error": r.error, "fetched_at": iso(r.fetched_at),
+                "content_hash": r.content_hash, "error": r.error,
+                "source_adapter": r.source_adapter, "source": r.source, "snippet": r.snippet,
+                "fetched_at": iso(r.fetched_at),
             }
             for r in rows
         ]

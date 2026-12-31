@@ -47,12 +47,15 @@ def create_app(
     *,
     nim_transport: object | None = None,
     browser_provider: object | None = None,
+    research_transport: object | None = None,
 ) -> FastAPI:
     """Build the FastAPI app.
 
-    `nim_transport` and `browser_provider` are test-only hooks injected into the task
-    runner: an `httpx.AsyncBaseTransport` for deterministic NIM stub responses, and an
-    engine-client stand-in for API flow tests that do not need to launch Chrome.
+    `nim_transport`, `browser_provider` and `research_transport` are test-only hooks
+    injected into the task runner: an `httpx.AsyncBaseTransport` for deterministic NIM
+    stub responses, an engine-client stand-in for API flow tests that do not need to
+    launch Chrome, and an `httpx.AsyncBaseTransport` for deterministic source-adapter
+    responses (Phase 5).
     """
     settings = settings or get_settings()
     configure_logging(settings.log_level)
@@ -81,6 +84,7 @@ def create_app(
             supervisor,
             nim_transport=nim_transport,
             browser_provider=browser_provider,
+            research_transport=research_transport,
         )
         app.state.tasks = runner
         await runner.start()

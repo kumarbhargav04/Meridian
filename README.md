@@ -13,7 +13,7 @@ Every important result has traceable evidence. Every important action has a veri
 Meridian is organized as three services communicating over loopback HTTP/SSE:
 
 - **Rust browser engine (`engine/`):** Cargo workspace (`meridian-browser`, `meridian-engine`) built on Axum and Chromium CDP. Exposes authenticated `/v1` APIs for session/page lifecycle, navigation, DOM & accessibility inspection, evaluation, screenshots, browser actions, lean HTML→Markdown/structured extraction, SSE events, and graceful shutdown. Enforces URL/SSRF policies, runs with regular desktop user-agent compatibility, and includes low-RAM optimizations (optional read-only blocking of non-essential image/font/media assets and bounded session/page lifecycle limits with idle cleanup).
-- **Python intelligence layer (`backend/`):** FastAPI + SQLAlchemy + Alembic + LangGraph orchestration service. Manages task lifecycle (`create`, `start`, `pause`, `resume`, `cancel`, `retry`, `delete`), SQLite checkpointing, approval gates via `interrupt()`, SSE event replay, structured JSON logging with secret redaction, and an NVIDIA NIM client with retry/backoff and schema validation. Phase 4 adds strict action validation, deterministic policy/risk gating, human approval for consequential browser actions, CAPTCHA/access-challenge detection with a manual visible-browser intervention flow (never solving or bypassing), read-only navigation/extraction endpoints, and recovery when bounded engine cleanup expires a page or session.
+- **Python intelligence layer (`backend/`):** FastAPI + SQLAlchemy + Alembic + LangGraph orchestration service. Manages task lifecycle (`create`, `start`, `pause`, `resume`, `cancel`, `retry`, `delete`), SQLite checkpointing, approval gates via `interrupt()`, SSE event replay, structured JSON logging with secret redaction, and an NVIDIA NIM client with retry/backoff and schema validation. Phase 4 adds strict action validation, deterministic policy/risk gating, human approval for consequential browser actions, CAPTCHA/access-challenge detection with a manual visible-browser intervention flow (never solving or bypassing), read-only navigation/extraction endpoints, and recovery when bounded engine cleanup expires a page or session. Phase 5 adds multi-website research source adapters (general browser-rendered web, GitHub public REST API, YouTube oEmbed + rendered watch page, Reddit public JSON, X API v2) behind a shared normalized result model, with explicit `Source Unavailable` reporting for gated/rate-limited sources and no bypass attempts.
 - **Frontend (`frontend/`):** React 19 + TypeScript + Vite web application with live System Health status, Settings, New Task lifecycle/approval/event views, a Live Browser page with real screenshots/URL/navigation/actions/challenge controls, and Task History. Served either by Vite in development or from `frontend/dist` by the FastAPI backend.
 
 ## Prerequisites
@@ -33,6 +33,7 @@ Key settings:
 - **Storage:** `DATABASE_URL` (defaults to `data/meridian.db`)
 - **Rust engine:** `ENGINE_HOST`, `ENGINE_PORT`, `ENGINE_AUTOSTART`, `ENGINE_START_TIMEOUT_SECONDS`, `ENGINE_BIN`, `ENGINE_ALLOW_PRIVATE_HOSTS`, and bounded lifecycle overrides `MERIDIAN_ENGINE_MAX_SESSIONS`, `MERIDIAN_ENGINE_MAX_PAGES_PER_SESSION`, `MERIDIAN_ENGINE_SESSION_IDLE_TTL_SECONDS`, `MERIDIAN_ENGINE_PAGE_IDLE_TTL_SECONDS`, `MERIDIAN_ENGINE_REAP_INTERVAL_SECONDS`
 - **NVIDIA NIM:** `NVIDIA_API_KEY`, `NVIDIA_BASE_URL`, `NVIDIA_MODEL`, `NVIDIA_MODEL_FALLBACKS`, `NVIDIA_TIMEOUT_SECONDS`, `NVIDIA_MAX_ATTEMPTS`, `NVIDIA_BACKOFF_BASE_SECONDS`
+- **Multi-website research (Phase 5):** `GITHUB_TOKEN`, `X_BEARER_TOKEN` (optional; documented platform APIs; without them adapters use public limits or report `Source Unavailable`), `RESEARCH_HTTP_TIMEOUT_SECONDS`
 - **Task orchestration:** `TASK_MAX_CONCURRENT`, `TASK_MAX_SITES`, `TASK_MAX_RECOVERY_ATTEMPTS`, `TASK_PAGE_TEXT_LIMIT`, `TASK_NODE_TIMEOUT_SECONDS`
 
 ## Quick Start (Windows / PowerShell)
@@ -61,7 +62,7 @@ Run the full automated verification suite (Rust `fmt`, `clippy`, `test`, `build`
 
 Pytest markers configured in `backend/pyproject.toml`:
 - `integration`: launches the real Rust engine and Chromium browser (skipped if unavailable)
-- `live`: calls the real NVIDIA NIM API (requires `NVIDIA_API_KEY`; skipped otherwise)
+- `live`: calls the real NVIDIA NIM API (requires `NVIDIA_API_KEY`; skipped otherwise) and opt-in real-network research smoke checks (`MERIDIAN_RUN_LIVE_RESEARCH=1`; skipped otherwise)
 
 ## Repository Layout
 
@@ -89,6 +90,7 @@ Runtime files (SQLite database, checkpoints, screenshots, browser profiles) are 
 | [docs/PHASE_2_REPORT.md](docs/PHASE_2_REPORT.md) | Phase 2: Rust browser engine (Chromium CDP) |
 | [docs/PHASE_3_REPORT.md](docs/PHASE_3_REPORT.md) | Phase 3: Python intelligence layer (NIM + LangGraph) |
 | [docs/PHASE_4_REPORT.md](docs/PHASE_4_REPORT.md) | Phase 4: Browser interaction (actions, policy, approvals, live view, low-RAM optimizations) |
+| [docs/PHASE_5_REPORT.md](docs/PHASE_5_REPORT.md) | Phase 5: Multi-website research (source adapters, shared result model, honest availability) |
 
 ## Commit Convention
 

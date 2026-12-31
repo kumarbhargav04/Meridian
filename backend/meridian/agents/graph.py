@@ -37,18 +37,23 @@ from meridian.ai.schemas import (
     validate_public_url,
     validate_syntax_url,
 )
+from meridian.browser.challenge import CHALLENGE_SNAPSHOT_SCRIPT, detect_challenge
 from meridian.core.config import Settings
 from meridian.core.logging import get_logger, log_extra
 from meridian.core.redaction import redact
+from meridian.research import (
+    AdapterRegistry,
+    BrowserPage,
+    ResearchContext,
+    ResearchResult,
+    SourceUnavailableError,
+    build_registry,
+)
 from meridian.tasks import repository as repo
 from meridian.tasks.events import TaskEventHub
 
 logger = get_logger(__name__)
 
-PAGE_SNAPSHOT_SCRIPT = (
-    "(() => { const b = document.body; return { url: location.href, title: document.title || '', "
-    "text: b ? (b.innerText || '') : '' }; })()"
-)
 MIN_QUOTE_CHARS = 12
 
 
@@ -82,6 +87,9 @@ class ResearchDeps:
     browser: Any | None = None
     browser_provider: Callable[[], Any | None] | None = None
     allow_private_urls: bool = False
+    # Phase 5: adapter registry + injectable HTTP transport for deterministic tests.
+    research_registry: AdapterRegistry | None = None
+    http_transport: Any = None
     browser_session_id: str | None = field(default=None, init=False)
 
     def emit(self, task_id: str, event_type: str, phase: str | None, payload: dict[str, Any] | None = None) -> None:
@@ -137,6 +145,74 @@ class ResearchDeps:
             await browser.close_session(session_id, timeout=20.0)
         except Exception:  # noqa: BLE001 - cleanup is best effort
             logger.warning("task_browser_session_close_failed", extra=log_extra(session_id=session_id))
+
+    def get_research_registry(self) -> AdapterRegistry:
+        if self.research_registry is None:
+            self.research_registry = build_registry()
+        return self.research_registry
+
+    async def browser_fetch(self, url: str) -> BrowserPage:
+        """Browser-rendered research path (GeneralWebAdapter / YouTube watch pages).
+
+        Opens the page in the task's real Chromium session, reads the rendered DOM snapshot
+        and runs deterministic challenge detection. Never solves or bypasses a challenge:
+        detected challenges are returned as `challenge_detected=True` so the adapter reports
+        the source as unavailable.
+        """
+        browser, session_id = await self.get_browser()
+        page = await browser.new_page(session_id, url=url, wait_until="load", timeout=75.0)
+        page_id = page["page_id"]
+        try:
+            snapshot = await browser.evaluate(
+                session_id, page_id, CHALLENGE_SNAPSHOT_SCRIPT, timeout=30.0
+            )
+            if not isinstance(snapshot, dict):
+                raise TaskExecutionError("browser returned an unexpected page snapshot")
+            final_url = str(snapshot.get("url") or page.get("url") or url)
+            # Re-validate the final URL after redirects: a public page must not redirect the
+            # browser into loopback/private/metadata hosts (engine policy also enforces this).
+            try:
+                self.check_site_url(final_url)
+            except ValueError as exc:
+                raise SourceUnavailableError(
+                    f"BLOCKED by URL policy after redirect: {exc}",
+                    metadata={"code": "invalid_url", "final_url": final_url},
+                ) from exc
+            title = str(snapshot.get("title") or page.get("title") or "")
+            text = str(snapshot.get("text") or "")
+            html = str(snapshot.get("html") or "")
+            detection = detect_challenge(
+                url=final_url,
+                title=title,
+                text=text,
+                html=html,
+                challenge_dom=bool(snapshot.get("challenge_dom")),
+            )
+            return BrowserPage(
+                url=url,
+                final_url=final_url,
+                title=title,
+                text=text,
+                html=html,
+                challenge_detected=detection.detected,
+                challenge_kind=detection.kind,
+                challenge_signals=detection.signals,
+            )
+        finally:
+            try:
+                await browser.close_page(session_id, page_id, timeout=10.0)
+            except Exception:  # noqa: BLE001 - closing a tab is best effort
+                pass
+
+    async def research_url(self, url: str) -> ResearchResult:
+        """Run the routed source adapter for one URL and return a normalized result."""
+        registry = self.get_research_registry()
+        ctx = ResearchContext(
+            settings=self.settings,
+            http_transport=self.http_transport,
+            browser_fetch=self.browser_fetch,
+        )
+        return await registry.research(url, ctx)
 
 
 def _node(deps: ResearchDeps, name: str):
@@ -326,97 +402,293 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
         deps.emit(state["task_id"], "sites.selected", "website_selection", {"sites": chosen})
         return {"selected_sites": chosen, "pending_sites": chosen}
 
-    @_node(deps, "observation")
-    async def observation(state: ResearchState) -> dict[str, Any]:
+    def record_research_result(
+        task_id: str, url: str, result: ResearchResult, *, phase: str
+    ) -> tuple[dict[str, Any], bool]:
+        """Persist + emit one normalized research result (shared by research/observation)."""
+        if result.status == "ok":
+            final_url = result.canonical_url or result.url or url
+            text = str(result.content or "")
+            title = (result.title or "")[:500]
+            content_hash = result.content_hash or hashlib.sha256(text.encode("utf-8")).hexdigest()
+            snippet = result.snippet or ""
+            record: dict[str, Any] = {
+                "url": url,
+                "final_url": final_url,
+                "title": title,
+                "text": text,
+                "text_length": len(text),
+                "content_hash": content_hash,
+                "status": "loaded",
+                "error": None,
+                "adapter": result.adapter,
+                "source": result.source,
+                "snippet": snippet,
+                "retrieved_at": result.retrieved_at,
+                "evidence_count": len(result.evidence),
+            }
+            repo.add_visited_page(
+                deps.session_factory,
+                task_id,
+                url=url,
+                final_url=final_url,
+                title=title,
+                status="loaded",
+                text_excerpt=text[:2000],
+                text_length=len(text),
+                content_hash=content_hash,
+                error=None,
+                source_adapter=result.adapter,
+                source=result.source,
+                snippet=snippet[:2000] if snippet else None,
+            )
+            deps.emit(
+                task_id,
+                "page.fetched",
+                phase,
+                {
+                    "url": url,
+                    "final_url": final_url,
+                    "title": title,
+                    "chars": len(text),
+                    "adapter": result.adapter,
+                    "source": result.source,
+                },
+            )
+            deps.emit(
+                task_id,
+                "research.result",
+                phase,
+                {
+                    "url": url,
+                    "canonical_url": result.canonical_url,
+                    "adapter": result.adapter,
+                    "source": result.source,
+                    "status": "ok",
+                    "display_status": result.display_status,
+                    "title": title,
+                    "snippet": snippet,
+                    "content_hash": content_hash,
+                    "evidence_count": len(result.evidence),
+                    "http_status": result.http_status,
+                    "retrieved_at": result.retrieved_at,
+                },
+            )
+            return record, True
+
+        message = result.error or (
+            "Source Unavailable" if result.status == "source_unavailable" else "fetch failed"
+        )
+        blocked_by_policy = result.metadata.get("code") == "invalid_url" or "BLOCKED" in message
+        if result.status == "source_unavailable":
+            status = "blocked" if blocked_by_policy else "source_unavailable"
+        else:
+            status = "failed"
+        record = {
+            "url": url,
+            "final_url": None,
+            "title": "",
+            "text": "",
+            "text_length": 0,
+            "content_hash": None,
+            "status": status,
+            "error": message,
+            "adapter": result.adapter,
+            "source": result.source,
+            "snippet": "",
+            "retrieved_at": result.retrieved_at,
+            "evidence_count": 0,
+        }
+        repo.add_visited_page(
+            deps.session_factory,
+            task_id,
+            url=url,
+            final_url=None,
+            title=None,
+            status=status,
+            text_excerpt=None,
+            text_length=0,
+            content_hash=None,
+            error=message,
+            source_adapter=result.adapter,
+            source=result.source,
+            snippet=None,
+        )
+        code = result.metadata.get("code") or (
+            "source_unavailable" if result.status == "source_unavailable" else "fetch_error"
+        )
+        deps.emit(
+            task_id,
+            "page.failed",
+            phase,
+            {
+                "url": url,
+                "code": code,
+                "message": message,
+                "adapter": result.adapter,
+                "source": result.source,
+            },
+        )
+        deps.emit(
+            task_id,
+            "research.result",
+            phase,
+            {
+                "url": url,
+                "canonical_url": None,
+                "adapter": result.adapter,
+                "source": result.source,
+                "status": result.status,
+                "display_status": result.display_status,
+                "title": "",
+                "snippet": "",
+                "content_hash": None,
+                "evidence_count": 0,
+                "http_status": result.http_status,
+                "retrieved_at": result.retrieved_at,
+                "error": message,
+            },
+        )
+        if result.status == "source_unavailable":
+            deps.emit(
+                task_id,
+                "source.unavailable",
+                phase,
+                {
+                    "url": url,
+                    "source": result.source,
+                    "adapter": result.adapter,
+                    "status": "source_unavailable",
+                    "display_status": "Source Unavailable",
+                    "reason": message,
+                    "http_status": result.http_status,
+                },
+            )
+        return record, False
+
+    @_node(deps, "research")
+    async def research(state: ResearchState) -> dict[str, Any]:
+        """Research execution node: run platform adapters (GitHub/YouTube/Reddit/X).
+
+        General websites are deferred to the `observation` node, which runs the
+        browser-rendered general web adapter. Every adapter returns the same normalized
+        `ResearchResult`; gated/unavailable sources become explicit Source Unavailable
+        records instead of fabricated content.
+        """
         task_id = state["task_id"]
         pending = list(state.get("pending_sites") or [])
         visited = list(state.get("visited") or [])
+        results = list(state.get("research_results") or [])
+        errors = list(state.get("extraction_errors") or [])
         already = {page["url"] for page in visited}
-        seen_final = {page.get("final_url") for page in visited}
-        browser, session_id = await deps.get_browser()
-        text_limit = settings.task_page_text_limit
-        new_visited: list[dict[str, Any]] = []
-        errors: list[str] = list(state.get("extraction_errors") or [])
+        seen_final = {page.get("final_url") for page in visited if page.get("final_url")}
+        registry = deps.get_research_registry()
+        remaining: list[dict[str, Any]] = []
+        attempted = 0
         fetched = 0
+        latest_title: str | None = None
+        for site in pending:
+            url = str(site.get("url", ""))
+            if not url or url in already or url in seen_final:
+                continue
+            adapter = registry.adapter_for(url)
+            if adapter is registry.fallback:
+                remaining.append(site)
+                continue
+            already.add(url)
+            attempted += 1
+            deps.emit(
+                task_id,
+                "page.fetching",
+                "research",
+                {
+                    "url": url,
+                    "adapter": adapter.name,
+                    "source": adapter.source,
+                    "method": adapter.method,
+                },
+            )
+            result = await deps.research_url(url)
+            results.append(result.model_dump())
+            record, loaded = record_research_result(task_id, url, result, phase="research")
+            visited.append(record)
+            if record.get("final_url"):
+                seen_final.add(record["final_url"])
+            if loaded:
+                fetched += 1
+                if record.get("title"):
+                    latest_title = record["title"]
+            elif record.get("error"):
+                errors.append(f"{url}: {record['error']}")
+        update: dict[str, Any] = {
+            "visited": visited,
+            "research_results": results,
+            "pending_sites": remaining,
+            "extraction_errors": errors,
+            "round_attempted": attempted,
+            "round_fetched": fetched,
+        }
+        if latest_title and not state.get("title"):
+            update["title"] = latest_title
+        return update
+
+    @_node(deps, "observation")
+    async def observation(state: ResearchState) -> dict[str, Any]:
+        """Browser observation node: run the browser-rendered general web path for the
+        remaining pending sites and finalize this research round's observations."""
+        task_id = state["task_id"]
+        pending = list(state.get("pending_sites") or [])
+        visited = list(state.get("visited") or [])
+        results = list(state.get("research_results") or [])
+        errors = list(state.get("extraction_errors") or [])
+        already = {page["url"] for page in visited}
+        seen_final = {page.get("final_url") for page in visited if page.get("final_url")}
+        attempted = int(state.get("round_attempted") or 0)
+        fetched = int(state.get("round_fetched") or 0)
+        latest_title: str | None = None
         for site in pending:
             url = str(site.get("url", ""))
             if not url or url in already or url in seen_final:
                 continue
             already.add(url)
-            deps.emit(task_id, "page.fetching", "observation", {"url": url})
-            try:
-                page = await browser.new_page(
-                    session_id, url=url, wait_until="load", timeout=75.0
-                )
-                page_id = page["page_id"]
-                snapshot = await browser.evaluate(session_id, page_id, PAGE_SNAPSHOT_SCRIPT, timeout=30.0)
-                if not isinstance(snapshot, dict):
-                    raise TaskExecutionError("browser returned an unexpected page snapshot")
-                final_url = str(snapshot.get("url") or page.get("url") or url)
-                title = str(snapshot.get("title") or page.get("title") or "")[:500]
-                text = str(snapshot.get("text") or "")
-                if len(text) > text_limit:
-                    text = text[:text_limit]
-                record = {
+            attempted += 1
+            adapter = deps.get_research_registry().adapter_for(url)
+            deps.emit(
+                task_id,
+                "page.fetching",
+                "observation",
+                {
                     "url": url,
-                    "final_url": final_url,
-                    "title": title,
-                    "text": text,
-                    "text_length": len(text),
-                    "content_hash": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-                    "status": "loaded",
-                }
-                repo.add_visited_page(
-                    deps.session_factory,
-                    task_id,
-                    url=url,
-                    final_url=final_url,
-                    title=title,
-                    status="loaded",
-                    text_excerpt=text[:2000],
-                    text_length=len(text),
-                    content_hash=record["content_hash"],
-                    error=None,
-                )
-                deps.emit(task_id, "page.fetched", "observation",
-                          {"url": url, "final_url": final_url, "title": title, "chars": len(text)})
-                fetched += 1
-                try:
-                    await browser.close_page(session_id, page_id, timeout=10.0)
-                except Exception:  # noqa: BLE001 - closing a tab is best effort
-                    pass
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - one bad page must not abort the task
-                code = getattr(exc, "code", "fetch_error")
-                status = "blocked" if code == "invalid_url" else "failed"
-                message = safe_error(exc)
-                repo.add_visited_page(
-                    deps.session_factory,
-                    task_id,
-                    url=url,
-                    final_url=None,
-                    title=None,
-                    status=status,
-                    text_excerpt=None,
-                    text_length=0,
-                    content_hash=None,
-                    error=message,
-                )
-                deps.emit(task_id, "page.failed", "observation",
-                          {"url": url, "code": code, "message": message})
-                record = {"url": url, "final_url": None, "title": "", "text": "", "text_length": 0,
-                          "content_hash": None, "status": status, "error": message}
-                errors.append(f"{url}: {message}")
+                    "adapter": adapter.name,
+                    "source": adapter.source,
+                    "method": adapter.method,
+                },
+            )
+            result = await deps.research_url(url)
+            results.append(result.model_dump())
+            record, loaded = record_research_result(task_id, url, result, phase="observation")
             visited.append(record)
-            new_visited.append(record)
-        if pending and fetched == 0:
+            if record.get("final_url"):
+                seen_final.add(record["final_url"])
+            if loaded:
+                fetched += 1
+                if record.get("title"):
+                    latest_title = record["title"]
+            elif record.get("error"):
+                errors.append(f"{url}: {record['error']}")
+        if attempted and fetched == 0:
             raise TaskExecutionError(
                 "no page could be fetched: " + "; ".join(errors[-3:] or ["unknown fetch error"])
             )
-        if pending:
-            latest_title = next((p.get("title") for p in reversed(new_visited) if p.get("status") == "loaded"), None)
-            update: dict[str, Any] = {"visited": visited, "pending_sites": [], "extraction_errors": errors}
+        if pending or attempted:
+            update: dict[str, Any] = {
+                "visited": visited,
+                "research_results": results,
+                "pending_sites": [],
+                "extraction_errors": errors,
+                "round_attempted": 0,
+                "round_fetched": 0,
+            }
             if latest_title and not state.get("title"):
                 update["title"] = latest_title
             return update
@@ -550,7 +822,7 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
         return {"recovery_attempts": attempts, "pending_sites": pending}
 
     def after_recovery(state: ResearchState) -> str:
-        return "observation" if state.get("pending_sites") else "report"
+        return "research" if state.get("pending_sites") else "report"
 
     @_node(deps, "report")
     async def report(state: ResearchState) -> dict[str, Any]:
@@ -559,6 +831,9 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
         visited = list(state.get("visited") or [])
         verified = [v for v in verifications if v["status"] == "verified"]
         unverified = [v for v in verifications if v["status"] != "verified"]
+        unavailable_count = sum(
+            1 for p in visited if p.get("status") in ("source_unavailable", "blocked")
+        )
         generated_at = datetime.now(timezone.utc).isoformat()
         lines: list[str] = [
             "# Research Report",
@@ -571,6 +846,7 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
             f"- Verified claims: **{len(verified)}** (each backed by a verbatim quote found in the fetched page text)",
             f"- Unverified claims excluded from findings: {len(unverified)}",
             f"- Pages fetched: {sum(1 for p in visited if p.get('status') == 'loaded')} of {len(visited)} attempted",
+            f"- Sources unavailable / blocked: {unavailable_count}",
             "",
             "## Verified findings",
         ]
@@ -595,9 +871,11 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
         for page in visited:
             label = page.get("title") or page["url"]
             if page.get("status") == "loaded":
+                adapter_label = f"{page.get('adapter') or 'unknown'} ({page.get('source') or 'unknown'})"
                 lines.append(
                     f"- [{label}]({page.get('final_url') or page['url']}) — loaded, "
-                    f"{page.get('text_length', 0)} chars, sha256 `{(page.get('content_hash') or '')[:12]}`"
+                    f"{page.get('text_length', 0)} chars, sha256 `{(page.get('content_hash') or '')[:12]}` "
+                    f"— adapter: {adapter_label}"
                 )
             else:
                 lines.append(f"- {page['url']} — {page.get('status')}: {page.get('error', 'error')}")
@@ -606,10 +884,12 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
             "## Limitations",
             "- Findings are limited to the pages fetched during this run; the web may have changed since.",
             "- Only claims with a verbatim quote confirmed in the fetched page text are marked verified.",
+            "- Platform sources use documented public APIs or browser-rendered public pages; gated or unavailable sources are reported as Source Unavailable and were not bypassed.",
             "- This report is generated deterministically from verified evidence; the LLM is never the basis for verification.",
             "",
         ]
         markdown = "\n".join(lines)
+        research_results = list(state.get("research_results") or [])
         result = {
             "report_markdown": markdown,
             "generated_at": generated_at,
@@ -622,9 +902,13 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
             "sources": [
                 {"url": p["url"], "final_url": p.get("final_url"), "title": p.get("title"),
                  "status": p.get("status"), "text_length": p.get("text_length", 0),
-                 "content_hash": p.get("content_hash"), "error": p.get("error")}
+                 "content_hash": p.get("content_hash"), "error": p.get("error"),
+                 "adapter": p.get("adapter"), "source_adapter": p.get("adapter"),
+                 "source": p.get("source"), "snippet": p.get("snippet"),
+                 "evidence_count": p.get("evidence_count", 0)}
                 for p in visited
             ],
+            "research_results": research_results,
             "plan": state.get("plan", []),
             "recovery_attempts": int(state.get("recovery_attempts") or 0),
         }
@@ -634,7 +918,9 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
         repo.update_task(deps.session_factory, task_id, result_json=result, error=error)
         deps.emit(task_id, "report.generated", "report",
                   {"verified": len(verified), "unverified": len(unverified),
-                   "sources": len(visited), "markdown_chars": len(markdown)})
+                   "sources": len(visited), "sources_unavailable": unavailable_count,
+                   "adapters": sorted({str(p.get("adapter")) for p in visited if p.get("adapter")}),
+                   "markdown_chars": len(markdown)})
         return {
             "report_markdown": markdown,
             "report": result,
@@ -655,6 +941,7 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
     builder.add_node("risk_assessment", risk_assessment)
     builder.add_node("approval", approval)
     builder.add_node("website_selection", website_selection)
+    builder.add_node("research", research)
     builder.add_node("observation", observation)
     builder.add_node("extraction", extraction)
     builder.add_node("verification", verification)
@@ -672,7 +959,8 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
         after_approval,
         {"website_selection": "website_selection", "completion": "completion", END: END},
     )
-    builder.add_edge("website_selection", "observation")
+    builder.add_edge("website_selection", "research")
+    builder.add_edge("research", "observation")
     builder.add_edge("observation", "extraction")
     builder.add_edge("extraction", "verification")
     builder.add_edge("verification", "validation")
@@ -680,7 +968,7 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
         "validation", after_validation, {"recovery": "recovery", "report": "report"}
     )
     builder.add_conditional_edges(
-        "recovery", after_recovery, {"observation": "observation", "report": "report"}
+        "recovery", after_recovery, {"research": "research", "report": "report"}
     )
     builder.add_edge("report", "completion")
     builder.add_edge("completion", END)

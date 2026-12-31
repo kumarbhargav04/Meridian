@@ -121,3 +121,37 @@ Each phase report ends with a `BLOCKED / NOT TESTED` table listing anything not 
 - Independent reviewer subagent findings (1 High, 3 Medium, 3 Low) all fixed and covered by new
   tests before commit; a second independent review of the low-RAM additions (6 Medium, 8 Low)
   was completed before the follow-up commit and all findings were fixed and covered by tests.
+
+## 9. Phase 5 test notes (implemented)
+- `backend/tests/test_research_adapters.py`: shared normalized model fields/hashing/display
+  status, registry routing (GitHub/YouTube/Reddit/X/general fallback + custom adapters + describe
+  metadata), GitHub repo/README/search success, token header only when configured + no secret
+  leakage, missing README ok, rate limit/401/403/404/410/429/451 → Source Unavailable, 5xx →
+  failed, unsupported search type rejected without network; YouTube oEmbed + rendered watch page,
+  let video ID shapes, oEmbed 404/empty page/challenge/no-browser honesty; Reddit post + comments
+  (deleted filtered), subreddit hot + search, 403/429/404/HTML login wall → Source Unavailable,
+  5xx → failed, descriptive UA + `Accept: application/json`; X no-token/non-post no-network Source
+  Unavailable, X API v2 success + metrics/title/canonical + secret not leaked, API 401/403/404/429
+  → Source Unavailable; general web browser path bounds content, challenge/policy-block → Source
+  Unavailable, navigation failure → failed, missing browser honest.
+- `backend/tests/test_research_workflow.py`: stub NIM + fake browser + `httpx.MockTransport` for
+  source APIs; graph runs all four platform sources + general browser path, verifies shared
+  result fields/evidence, persisted visited-page metadata, events (`research.result`,
+  `source.unavailable`, `page.fetched`/`page.failed`), report summary/source lines, extraction
+  only receives loaded sources, all-unavailable fails honestly at `observation` without
+  fabricating a report, Reddit blocked does not abort general source, settings research metadata
+  has no secrets.
+- `backend/tests/test_research_integration.py`: real engine + real Chromium against local
+  fixture server; JavaScript-assembled sentence proves rendered DOM evidence is extracted and
+  verified; fixture challenge page is reported `source_unavailable` (detected, not bypassed) and
+  UI/API pages/events/report reflect it. Skips honestly if engine/Chromium unavailable.
+- `backend/tests/test_live_research.py` (marker `live`, opt-in `MERIDIAN_RUN_LIVE_RESEARCH=1`,
+  default skipped with BLOCKED reason): real GitHub repo/search success, Reddit 403 Source
+  Unavailable, X without token Source Unavailable, general/YouTube browser-dependent honesty, and
+  real-Chromium `example.com` general web success. Recorded outcomes in `docs/PHASE_5_REPORT.md`.
+- `backend/tests/test_engine_integration.py`: split low-RAM lifecycle assertions into
+  deterministic LRU eviction test (long TTLs) and idle reaper test (short TTLs) so Chromium
+  session launch timing cannot race reaping assertions.
+- Full gate `scripts/test_all.ps1` → 7/7 PASS (Rust fmt/clippy/test/build, pytest, vitest,
+  frontend build), exit 0. Exact pytest counts recorded in `docs/PHASE_5_REPORT.md`; live NIM
+  remains skipped honestly (`BLOCKED: NVIDIA_API_KEY not configured`).

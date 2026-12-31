@@ -1,11 +1,13 @@
 # Meridian — Development Status
 
-Last updated: 2026-12-30 (Phase 4 completed)
+Last updated: 2026-12-31 (Phase 5 completed)
 
 ## Current phase
-- **Phase 5 — Multi-Website Research** → next (not started). Last gate: Phase 4 **PASS**
-  (live NVIDIA NIM call **BLOCKED** — no `NVIDIA_API_KEY`; real third-party CAPTCHA **NOT
-  TESTED** — local fixture only).
+- **Phase 6 — Extraction and Verification** → next. Last gate: Phase 5 **PASS WITH KNOWN
+  LIMITATIONS** (live NVIDIA NIM call **BLOCKED** — no `NVIDIA_API_KEY`; Reddit public JSON
+  returned HTTP 403 from this network and X live requires `X_BEARER_TOKEN` → honestly reported
+  Source Unavailable; independent reviewer subagent **UNAVAILABLE** — provider free usage limit,
+  substituted by documented implementer QA/security pass).
 
 ## Phase log
 | Phase | Gate | Date | Report | Notes |
@@ -15,7 +17,7 @@ Last updated: 2026-12-30 (Phase 4 completed)
 | 2 — Rust Browser Engine | PASS | 2026-12-29 | `docs/PHASE_2_REPORT.md` | Real Chrome 159 via CDP; 39 pytest (4 real-browser integration), 28 cargo; Obscura BLOCKED |
 | 3 — Python Intelligence Layer | PASS | 2026-12-30 | `docs/PHASE_3_REPORT.md` | Task API + SSE, NIM client, LangGraph 12-node pipeline + SQLite checkpoints/approvals; 118 pytest passed / 1 skipped (live NIM BLOCKED), 28 cargo, 11 vitest |
 | 4 — Browser Interaction | PASS | 2026-12-30 | `docs/PHASE_4_REPORT.md` | Engine actions + Python policy/approval gate, challenge detection/manual intervention, New Task/Live Browser/History UI, low-RAM Rust extraction/read-only asset blocking/bounded lifecycle; 176 pytest passed / 1 skipped (live NIM BLOCKED), 43 cargo, 26 vitest |
-| 5 — Multi-Website Research | pending | — | — | |
+| 5 — Multi-Website Research | PASS WITH KNOWN LIMITATIONS | 2026-12-31 | `docs/PHASE_5_REPORT.md` | Source adapters (general browser-rendered, GitHub REST, YouTube oEmbed+rendered, Reddit public JSON, X API v2) + shared normalized result model + `research` workflow node; 218 pytest passed / 3 skipped (live NIM BLOCKED + opt-in live research BLOCKED; real-Chromium research integration passed; live GitHub ok, Reddit 403/X no-token Source Unavailable), 43 cargo, 26 vitest |
 | 6 — Extraction & Verification | pending | — | — | |
 | 7 — Voice | pending | — | — | |
 | 8 — Desktop Automation & Exports | pending | — | — | |
@@ -77,6 +79,18 @@ Last updated: 2026-12-30 (Phase 4 completed)
   sessions and skipping busy ones, LRU page eviction after successful target creation,
   background idle reaper sparing visible/busy sessions, backend one-shot recovery from evicted
   page/session including `new_page` session expiry and challenge re-check expiry).
+- D19: Phase 5 multi-website research: `meridian.research` package with shared
+  `ResearchResult`/`Evidence` model (required fields source/url/title/snippet/content/
+  retrieved_at/adapter/evidence; `ok`/`source_unavailable`/`failed` honesty states), adapters
+  for general web (browser-rendered real Chromium; final-URL policy re-check, challenge/empty →
+  Source Unavailable), GitHub (public REST `/repos` + raw `/readme` + `/search/repositories`,
+  root URLs only, optional `GITHUB_TOKEN`), YouTube (public oEmbed + rendered watch page, no
+  unofficial transcript scraping), Reddit (public `.json` endpoints, descriptive UA, 403/429/
+  non-JSON → Source Unavailable), X (API v2 `GET /2/tweets/{id}`, optional `X_BEARER_TOKEN`,
+  no token/non-post → Source Unavailable without network call), registry routing/describe,
+  `research` node before `observation`, migration `0004_phase5_research` adding
+  `source_adapter`/`source`/`snippet` to `visited_pages`, `result_json["research_results"]`
+  with evidence, secret-free settings metadata, and opt-in live smoke checks.
 
 ## Test results
 | Phase | Python (pytest) | Rust (cargo test) | Frontend (vitest) | Other | Result |
@@ -86,6 +100,7 @@ Last updated: 2026-12-30 (Phase 4 completed)
 | 2 | 39 passed (4 real Chrome) | 28 passed | 11 passed (unchanged) | fmt + clippy clean | PASS |
 | 3 | 118 passed, 1 skipped (live NIM BLOCKED; 2 real Chrome) | 28 passed | 11 passed | `test_all.ps1` 7/7 (exit 0), frontend build | PASS |
 | 4 | 176 passed, 1 skipped (live NIM BLOCKED; real Chrome integration + engine integration) | 43 passed | 26 passed | `test_all.ps1` 7/7 (exit 0), frontend build | PASS |
+| 5 | 218 passed, 3 skipped (live NIM BLOCKED; opt-in live research BLOCKED ×2; real-Chromium research integration passed; 41 focused research tests passed when run directly; opt-in live smoke 2 passed with real network) | 43 passed | 26 passed | `test_all.ps1` 7/7 (exit 0), frontend build | PASS WITH KNOWN LIMITATIONS |
 
 ## Environment
 - Python 3.11.9 (system), Node 26.13.0 / npm 11.20.0 (`cmd /c npm`), Git 2.56.0.
@@ -104,7 +119,19 @@ Last updated: 2026-12-30 (Phase 4 completed)
   done as a separate QA/security pass by the implementer. Phase 4 independent reviewer subagents
   completed: implementation review (1 High, 3 Medium, 3 Low → all fixed, tested and re-verified)
   and low-RAM additions review (6 Medium, 8 Low → all fixed, tested and re-verified before
-  commit; see `.hermes/Handoff.md`, `docs/PHASE_4_REPORT.md` §8/§9/§11).
+  commit; see `.hermes/Handoff.md`, `docs/PHASE_4_REPORT.md` §8/§9/§11). Phase 5 independent
+  reviewer subagent was again **UNAVAILABLE** (provider `Free usage limit reached`) → separate
+  QA/security review pass by implementer found/fixed 2 Medium + 3 Low issues (browser redirect
+  URL-policy re-check, over-broad GitHub subpage routing, empty-page status/http_status, dead
+  code, duplicate final URLs); see `docs/PHASE_5_REPORT.md` §11.
+- **PHASE 5 LIVE PLATFORMS:** real GitHub repo/search succeeded (HTTP 200, evidence captured);
+  Reddit public JSON returned HTTP 403 from this network → Source Unavailable (no bypass); X
+  live not tested (no `X_BEARER_TOKEN`) → no-token Source Unavailable path tested offline;
+  YouTube live watch-page rendering not exercised on real site (oEmbed + rendered path fixture
+  tested; real Chromium path verified on example.com and local JS/challenge fixtures).
+- **PHASE 5 LIMITS:** anonymous GitHub rate limits (60/h core, 10/min search; optional
+  `GITHUB_TOKEN`); X requires `X_BEARER_TOKEN`; Reddit success only fixture-tested from this
+  network; per-source adapter choices not exposed in UI yet (settings metadata API only).
 - **REAL CAPTCHA (Phase 4):** real third-party CAPTCHA/Cloudflare pages NOT TESTED; local fixture
   challenge page tested (manual-intervention path, re-check, resume). No solving/bypass code.
 - **LOW-RAM LIMITS (Phase 4):** extractor is a lightweight tag scanner (not a full HTML5 parser);
@@ -113,5 +140,6 @@ Last updated: 2026-12-30 (Phase 4 completed)
   boundary; extensionless/unusual asset URLs may load and substring patterns may over-block);
   visible/headful sessions are never auto-reaped (closed by task cleanup/shutdown); engine
   lifecycle limits are configurable via `MERIDIAN_ENGINE_*` env vars.
-- **NEXT:** Phase 5 — Multi-Website Research (source adapters, normalized result model, fixture
-  tests + live smoke checks; gated sources reported unavailable).
+- **NEXT:** Phase 6 — Extraction and Verification (LLM-generated task-specific extraction schema,
+  claim/evidence fields, deterministic verification states, Results/Evidence Viewer UI, report
+  from verified/attributed data only).

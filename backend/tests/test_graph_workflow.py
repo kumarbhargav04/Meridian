@@ -181,7 +181,8 @@ async def test_happy_path_persists_plan_evidence_report_and_events(tmp_path: Pat
         started_nodes = [e["payload"]["node"] for e in events if e["type"] == "node.started"]
         assert started_nodes == [
             "intent", "planning", "risk_assessment", "approval", "website_selection",
-            "observation", "extraction", "verification", "validation", "report", "completion",
+            "research", "observation", "extraction", "verification", "validation",
+            "report", "completion",
         ]
         # the approval node is a no-op for low-risk tasks: no approval row is created
         assert repo.list_approvals(h.factory, task_id) == []

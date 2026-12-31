@@ -83,12 +83,12 @@ explicitly and never reported as passed.
 - [x] Independent review done; report + status updated.
 
 ### Phase 5 — Multi-Website Research
-- [ ] Shared normalized research result model (source, url, title, snippet, content, retrieved_at, adapter, evidence).
-- [ ] Adapters: general web, GitHub (public API), YouTube, Reddit, X — each with documented method and access constraints.
-- [ ] Browser-based research path for pages requiring real rendering; gated/unavailable sources reported honestly.
-- [ ] Fixture tests for adapters + live smoke checks recorded (inaccessible → `Source Unavailable`/BLOCKED, not faked).
-- [ ] Research execution node integrated into agent workflow.
-- [ ] Independent review done; report + status updated.
+- [x] Shared normalized research result model (source, url, title, snippet, content, retrieved_at, adapter, evidence).
+- [x] Adapters: general web, GitHub (public API), YouTube, Reddit, X — each with documented method and access constraints.
+- [x] Browser-based research path for pages requiring real rendering; gated/unavailable sources reported honestly.
+- [x] Fixture tests for adapters + live smoke checks recorded (inaccessible → `Source Unavailable`/BLOCKED, not faked).
+- [x] Research execution node integrated into agent workflow.
+- [x] Independent review done; report + status updated.
 
 ### Phase 6 — Extraction and Verification
 - [ ] LLM-generated task-specific extraction schema (Pydantic/JSON Schema) — no hardcoded per-task schema.

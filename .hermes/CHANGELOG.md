@@ -2,6 +2,49 @@
 
 All notable changes per phase. Dates are UTC+5:30 local session dates.
 
+## [Phase 5] — 2026-12-31 — Multi-Website Research
+### Added
+- `backend/meridian/research/` package: shared normalized `ResearchResult`/`Evidence` model
+  (`models.py`), bounded HTTP/browser primitives (`base.py`), source adapters — general web
+  browser-rendered path (`general.py`), GitHub public REST API + raw README + repo search
+  (`github.py`), YouTube public oEmbed + browser-rendered watch page (`youtube.py`), Reddit
+  public JSON post/subreddit/search (`reddit.py`), X API v2 post lookup with optional bearer
+  token (`x_adapter.py`), and `AdapterRegistry` routing/describe/honest failure conversion
+  (`registry.py`).
+- Explicit `Source Unavailable` reporting (empty content/evidence, no hash) for gated,
+  rate-limited, login-walled, removed, challenged or policy-blocked sources; no login/CAPTCHA/
+  stealth bypass; browser path re-validates final URL after redirects and blocks loopback/
+  private/metadata targets.
+- LangGraph `research` execution node before `observation` with shared persistence/emission
+  (`research.result`, `source.unavailable`, adapter/source fields on visited pages), full
+  normalized results incl. evidence stored in `tasks.result_json["research_results"]`, report
+  adapter provenance + unavailable/blocked summary, recovery routing to `research`.
+- Migration `0004_phase5_research` (`visited_pages.source_adapter`, `source`, `snippet`);
+  `VisitedPage` model/repository fields; `GITHUB_TOKEN`/`X_BEARER_TOKEN` SecretStr settings and
+  `RESEARCH_HTTP_TIMEOUT_SECONDS`; `/api/settings` research adapter metadata (no secrets);
+  `research_transport` test injection in `create_app`/`TaskRunner`.
+- Tests: `test_research_adapters.py` (34), `test_research_workflow.py` (6),
+  `test_research_integration.py` (real engine + Chromium), opt-in `test_live_research.py`
+  (real-network honesty smoke checks, default skipped BLOCKED).
+### Fixed
+- Reddit post fixture dual-listing shape + non-JSON response `http_status` metadata.
+- Pre-existing Phase 4 low-RAM lifecycle integration test split into deterministic LRU and
+  idle-reaper tests (Chromium launch time no longer races short TTLs).
+- QA review fixes: GitHub adapter claims only exact repo root/search URLs (subpages fall back
+  to browser-rendered general web); empty rendered general page → Source Unavailable with
+  `http_status=None`; browser redirect final-URL policy re-check; removed dead
+  `PAGE_SNAPSHOT_SCRIPT`/unused `allow_private_urls`; duplicate final URLs deduped per round.
+### Docs
+- `docs/PHASE_5_REPORT.md`, `docs/PHASE_PLAN.md` Phase 5 checkboxes, `README.md`,
+  `.env.example`; `.hermes/ARCHITECTURE.md` §16, `SECURITY.md`, `TEST_PLAN.md` §9,
+  `DEVELOPMENT_STATUS.md`, `CHANGELOG.md`, `Handoff.md`.
+### Known limitations / blocked
+- Independent reviewer subagent UNAVAILABLE (provider free usage limit) → documented
+  implementer QA/security review pass; live NIM BLOCKED (no `NVIDIA_API_KEY`); live Reddit
+  returned HTTP 403 → Source Unavailable; live X requires `X_BEARER_TOKEN`; real YouTube watch
+  rendering not exercised live (fixtures + real Chromium general/challenge paths tested);
+  `.hermes/Prompt.md` still truncated at line 932.
+
 ## [Phase 4] — 2026-12-30 — Browser Interaction
 ### Added
 - Rust engine actions: `BrowserAction` schema + validation (click, type, scroll, wait_for, select,

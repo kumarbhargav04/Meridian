@@ -157,6 +157,22 @@ will happen, where, and with what data.
   Independent reviewer subagent reviewed the low-RAM diff (6 Medium, 8 Low findings — all fixed
   and re-verified before commit; see `PHASE_4_REPORT.md`).
 - Phase 5: adapters respect access restrictions; no bypass logic.
+  **Verified 2026-12-31:** adapters use only documented/permitted interfaces (GitHub public REST
+  API, YouTube public oEmbed + browser-rendered public watch page, Reddit public JSON endpoints,
+  X API v2, browser-rendered general web); no login automation, CAPTCHA solving, proxy rotation,
+  bot-detection evasion, stealth circumvention or unofficial transcript endpoints. Gated/
+  rate-limited/login-walled/blocked/removed sources are returned as `Source Unavailable` with
+  empty content/evidence (fixture tests per adapter + live smoke: Reddit HTTP 403 from this
+  network and X without `X_BEARER_TOKEN` honestly reported Source Unavailable). `GITHUB_TOKEN` and
+  `X_BEARER_TOKEN` are `SecretStr` read from env/.env only, never persisted/returned (settings
+  API exposes booleans only; tests assert the secret never appears in responses or serialized
+  results). Tokens are only sent to their own platform endpoint (httpx strips `Authorization`
+  on cross-host redirects); HTTP responses are read with hard byte caps; adapter URL policy
+  blocks private/metadata hosts via `validate_public_url` before research, by the engine at
+  navigation time, and again on the final URL after browser redirects (rejecting loopback/
+  private/metadata redirect targets). Challenge detection on the research browser path marks the
+  source Source Unavailable and never solves/bypasses; tabs are closed in `finally`.
+  Prompt-injection envelope separation still wraps fetched text for extraction.
 - Phase 6: evidence cannot be "verified" by model assertion alone; injection in page content
   doesn't alter extraction structure/instructions.
 - Phase 8: exports/logs contain no cookies/tokens; desktop actions approval-gated.

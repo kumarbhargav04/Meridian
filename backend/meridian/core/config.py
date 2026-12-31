@@ -66,6 +66,14 @@ class Settings(BaseSettings):
     # Client-side sliding-window throttle; 30 keeps headroom below 32-40 RPM limits. 0 disables.
     nvidia_requests_per_minute: int = Field(default=30, ge=0, le=600)
 
+    # --- Multi-website research (Phase 5) ---
+    # Optional access tokens for documented platform APIs. Read from the environment only,
+    # never persisted or returned by any API endpoint. Without them the adapters still work
+    # within public unauthenticated limits or honestly report `Source Unavailable`.
+    github_token: SecretStr | None = None
+    x_bearer_token: SecretStr | None = None
+    research_http_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
+
     # --- Task orchestration ---
     task_max_concurrent: int = Field(default=2, ge=1, le=8)
     task_max_sites: int = Field(default=3, ge=1, le=6)
@@ -98,6 +106,14 @@ class Settings(BaseSettings):
     @property
     def nvidia_fallbacks(self) -> list[str]:
         return [m.strip() for m in self.nvidia_model_fallbacks.split(",") if m.strip()]
+
+    @property
+    def github_configured(self) -> bool:
+        return bool(self.github_token and self.github_token.get_secret_value().strip())
+
+    @property
+    def x_configured(self) -> bool:
+        return bool(self.x_bearer_token and self.x_bearer_token.get_secret_value().strip())
 
 
 @lru_cache(maxsize=1)
