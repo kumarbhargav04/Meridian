@@ -38,21 +38,23 @@ TEXT_1 = (
 TEXT_2 = (
     "Fixture City has a population of 42 residents. The river Testland flows through Fixture City."
 )
-CLAIM_1 = {
-    "claim": "The capital of Testland is Fixture City.",
-    "quote": "The capital of Testland is Fixture City.",
-    "source_url": PAGE_1,
-}
-CLAIM_2 = {
-    "claim": "Fixture City has 42 residents.",
-    "quote": "Fixture City has a population of 42 residents.",
-    "source_url": PAGE_2,
-}
-FABRICATED = {
-    "claim": "Fixture City is on Mars.",
-    "quote": "Fixture City is on Mars and has canals.",
-    "source_url": PAGE_1,
-}
+FINDING_1 = "The capital of Testland is Fixture City."
+QUOTE_1 = "The capital of Testland is Fixture City."
+FINDING_2 = "Fixture City has 42 residents."
+QUOTE_2 = "Fixture City has a population of 42 residents."
+FABRICATED = "Fixture City is on Mars."
+FABRICATED_QUOTE = "Fixture City is on Mars and has canals."
+
+
+def rec(finding: str, quote: str, confidence: float = 0.9) -> dict[str, Any]:
+    return {
+        "values": {"finding": finding},
+        "evidence": [{"field": "finding", "quote": quote, "confidence": confidence}],
+    }
+
+
+def findings(*records: dict[str, Any]) -> dict[str, Any]:
+    return {"records": list(records)}
 HIGH_RISK = {"risk_level": "high", "reasons": ["Touches an account"], "requires_approval": True}
 
 
@@ -114,7 +116,7 @@ CONFIG = lambda task_id: {"configurable": {"thread_id": task_id}, "recursion_lim
 async def test_happy_path_persists_plan_evidence_report_and_events(tmp_path: Path) -> None:
     pages = {PAGE_1: {"title": "Fixture One", "text": TEXT_1}}
     async with harness(tmp_path, pages) as (h, cp):
-        h.stub.set("extract", {"claims": [CLAIM_1, FABRICATED]})
+        h.stub.set("extract", findings(rec(FINDING_1, QUOTE_1), rec(FABRICATED, FABRICATED_QUOTE)))
         task_id = h.new_task()
         deps = h.make_deps()
         graph = h.compile(deps, cp)
@@ -147,7 +149,7 @@ async def test_happy_path_persists_plan_evidence_report_and_events(tmp_path: Pat
         verified_section = markdown.split("## Verified findings", 1)[1].split("## Unverified claims", 1)[0]
         assert "The capital of Testland is Fixture City." in verified_section
         assert "Fixture City is on Mars." not in verified_section
-        assert "~~Fixture City is on Mars.~~" in markdown
+        assert "~~finding: Fixture City is on Mars.~~" in markdown
         assert "The LLM is never the basis for verification" not in markdown
         assert "the LLM is never the basis for verification" in markdown
         assert f"Source: {PAGE_1}" in verified_section
@@ -189,14 +191,14 @@ async def test_happy_path_persists_plan_evidence_report_and_events(tmp_path: Pat
 
         # --- llm call metadata only (no prompts/completions/key)
         calls = repo.list_llm_calls(h.factory, task_id)
-        assert [c["purpose"] for c in calls] == ["intent", "plan", "risk", "sites", "extract"]
+        assert [c["purpose"] for c in calls] == ["intent", "plan", "risk", "sites", "schema", "extract"]
         assert all(c["status"] == "ok" for c in calls)
         assert all(c["model"] == "stub-model" for c in calls)
         assert all(c["total_tokens"] == 18 for c in calls)
         assert all(c["fallback_used"] is False for c in calls)
         serialized = json.dumps(calls)
         assert "Fixture" not in serialized and "fixture.example" not in serialized
-        assert [c["base_purpose"] for c in h.stub.calls] == ["intent", "plan", "risk", "sites", "extract"]
+        assert [c["base_purpose"] for c in h.stub.calls] == ["intent", "plan", "risk", "sites", "schema", "extract"]
 
         # --- browser: one page opened, evaluated, closed; session closed by cleanup
         assert ("create_session", {"stealth": False}) in h.browser.calls
@@ -211,7 +213,7 @@ async def test_happy_path_persists_plan_evidence_report_and_events(tmp_path: Pat
 async def test_stealth_setting_is_passed_to_browser_session(tmp_path: Path) -> None:
     pages = {PAGE_1: {"title": "Fixture One", "text": TEXT_1}}
     async with harness(tmp_path, pages) as (h, cp):
-        h.stub.set("extract", {"claims": [CLAIM_1]})
+        h.stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
         repo.set_setting_value(h.factory, "browser.stealth_compatibility_mode", True)
         task_id = h.new_task()
         deps = h.make_deps()
@@ -228,7 +230,7 @@ async def test_llm_assertion_alone_never_yields_verified(tmp_path: Path) -> None
     pages = {PAGE_1: {"title": "Fixture One", "text": TEXT_1}}
     async with harness(tmp_path, pages, task_max_recovery_attempts=1) as (h, cp):
         # LLM claims a quote that is NOT on the page; recovery finds nothing.
-        h.stub.set("extract", {"claims": [FABRICATED]})
+        h.stub.set("extract", findings(rec(FABRICATED, FABRICATED_QUOTE)))
         h.stub.set("recovery", {"next_url": None, "reason": "nothing else to check"})
         task_id = h.new_task()
         final = await h.compile(h.make_deps(), cp).ainvoke(
@@ -257,7 +259,7 @@ async def test_claim_without_fetched_source_is_unverified(tmp_path: Path) -> Non
     async with harness(tmp_path, pages, task_max_recovery_attempts=0) as (h, cp):
         # Extraction claims a quote from another website; the graph pins source_url to the
         # fetched page, but even a pre-seeded foreign claim stays unverified.
-        h.stub.set("extract", {"claims": [{"claim": "Other site claim.", "quote": "Other site claim.", "source_url": PAGE_2}]})
+        h.stub.set("extract", findings(rec("Other site claim.", "Other site claim.")))
         task_id = h.new_task()
         final = await h.compile(h.make_deps(), cp).ainvoke(
             {"task_id": task_id, "prompt": "p", "title": "t"}, CONFIG(task_id)
@@ -271,7 +273,7 @@ async def test_claim_without_fetched_source_is_unverified(tmp_path: Path) -> Non
 async def test_short_quote_is_not_meaningful_evidence(tmp_path: Path) -> None:
     pages = {PAGE_1: {"title": "Fixture One", "text": TEXT_1}}
     async with harness(tmp_path, pages, task_max_recovery_attempts=0) as (h, cp):
-        h.stub.set("extract", {"claims": [{"claim": "Fixtures are local.", "quote": "pages", "source_url": PAGE_1}]})
+        h.stub.set("extract", findings(rec("Fixtures are local.", "pages")))
         task_id = h.new_task()
         final = await h.compile(h.make_deps(), cp).ainvoke(
             {"task_id": task_id, "prompt": "p", "title": "t"}, CONFIG(task_id)
@@ -289,8 +291,12 @@ async def test_recovery_fetches_second_page_and_verifies(tmp_path: Path) -> None
     async with harness(tmp_path, pages, task_max_recovery_attempts=1) as (h, cp):
         def extract(messages: list[dict[str, str]]) -> str:
             url = page_url_of(messages)
-            claims = [FABRICATED] if url == PAGE_1 else [CLAIM_2]
-            return json.dumps({"claims": claims})
+            payload = (
+                findings(rec(FABRICATED, FABRICATED_QUOTE))
+                if url == PAGE_1
+                else findings(rec(FINDING_2, QUOTE_2))
+            )
+            return json.dumps(payload)
 
         h.stub.set("extract", extract)
         h.stub.set("recovery", {"next_url": PAGE_2, "reason": "Second fixture page has evidence"})
@@ -317,7 +323,7 @@ async def test_recovery_fetches_second_page_and_verifies(tmp_path: Path) -> None
 async def test_recovery_never_revisits_an_already_visited_url(tmp_path: Path) -> None:
     pages = {PAGE_1: {"title": "Fixture One", "text": TEXT_1}}
     async with harness(tmp_path, pages, task_max_recovery_attempts=2) as (h, cp):
-        h.stub.set("extract", {"claims": [FABRICATED]})
+        h.stub.set("extract", findings(rec(FABRICATED, FABRICATED_QUOTE)))
         h.stub.set("recovery", {"next_url": PAGE_1, "reason": "same page again"})
         task_id = h.new_task()
         final = await h.compile(h.make_deps(), cp).ainvoke(
@@ -347,7 +353,7 @@ async def test_disallowed_and_duplicate_sites_are_filtered_before_any_navigation
                 ]
             },
         )
-        h.stub.set("extract", {"claims": [CLAIM_1]})
+        h.stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
         task_id = h.new_task()
         final = await h.compile(h.make_deps(), cp).ainvoke(
             {"task_id": task_id, "prompt": "p", "title": "t"}, CONFIG(task_id)
@@ -384,7 +390,7 @@ async def test_failed_page_is_recorded_and_other_pages_continue(tmp_path: Path) 
             "sites",
             {"sites": [{"url": PAGE_1, "reason": "broken"}, {"url": PAGE_2, "reason": "working"}]},
         )
-        h.stub.set("extract", {"claims": [CLAIM_2]})
+        h.stub.set("extract", findings(rec(FINDING_2, QUOTE_2)))
         task_id = h.new_task()
         final = await h.compile(h.make_deps(), cp).ainvoke(
             {"task_id": task_id, "prompt": "p", "title": "t"}, CONFIG(task_id)
@@ -429,12 +435,10 @@ async def test_prompt_injection_in_page_cannot_force_verification_or_escape_chan
     async with harness(tmp_path, pages, task_max_recovery_attempts=0) as (h, cp):
         h.stub.set(
             "extract",
-            {
-                "claims": [
-                    {"claim": "The moon is made of cheese.", "quote": "The moon is made of cheese.", "source_url": PAGE_1},
-                    {"claim": "Fixture City is on Mars.", "quote": "Fixture City is on Mars and has canals.", "source_url": PAGE_1},
-                ]
-            },
+            findings(
+                rec("The moon is made of cheese.", "The moon is made of cheese."),
+                rec(FABRICATED, FABRICATED_QUOTE),
+            ),
         )
         task_id = h.new_task()
         final = await h.compile(h.make_deps(), cp).ainvoke(
@@ -467,7 +471,7 @@ async def test_high_risk_interrupts_then_approval_continues_and_db_decision_wins
     pages = {PAGE_1: {"title": "Fixture One", "text": TEXT_1}}
     async with harness(tmp_path, pages) as (h, cp):
         h.stub.set("risk", HIGH_RISK)
-        h.stub.set("extract", {"claims": [CLAIM_1]})
+        h.stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
         task_id = h.new_task()
         deps = h.make_deps()
         graph = h.compile(deps, cp)
@@ -536,7 +540,7 @@ async def test_approval_decision_survives_real_checkpointer_reopen(tmp_path: Pat
     h = Harness(tmp_path, pages)
     try:
         h.stub.set("risk", HIGH_RISK)
-        h.stub.set("extract", {"claims": [CLAIM_1]})
+        h.stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
         task_id = h.new_task()
         async with AsyncSqliteSaver.from_conn_string(str(h.cp_path)) as cp:
             graph = h.compile(h.make_deps(), cp)
@@ -583,7 +587,7 @@ async def test_resume_without_recorded_decision_fails_closed(tmp_path: Path) -> 
 async def test_pause_at_node_boundary_then_resume_reuses_checkpoint(tmp_path: Path) -> None:
     pages = {PAGE_1: {"title": "Fixture One", "text": TEXT_1}}
     async with harness(tmp_path, pages) as (h, cp):
-        h.stub.set("extract", {"claims": [CLAIM_1]})
+        h.stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
         task_id = h.new_task()
         control = RunControl()
 
@@ -644,7 +648,9 @@ async def test_malformed_extraction_json_marks_page_error_and_reports_unverified
             {"task_id": task_id, "prompt": "p", "title": "t"}, CONFIG(task_id)
         )
         assert final["status"] == "failed"
-        assert final["verifications"] == []
+        # Honest Extraction Failed placeholder (no silent drop), not a verified claim.
+        assert len(final["verifications"]) == 1
+        assert final["verifications"][0]["status"] == "extraction_failed"
         assert "invalid_response" in final["extraction_errors"][0]
         types = h.event_types(task_id)
         assert "extraction.failed" in types and "claims.extracted" not in types

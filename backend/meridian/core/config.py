@@ -81,6 +81,12 @@ class Settings(BaseSettings):
     task_page_text_limit: int = Field(default=8000, ge=1000, le=30000)
     task_node_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
 
+    # --- Extraction & verification (Phase 6) ---
+    # A claim whose source retrieval is older than this window can at best be
+    # Partially Verified; low LLM confidence can only downgrade, never upgrade.
+    verification_max_age_days: int = Field(default=30, ge=1, le=3650)
+    verification_min_confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+
     @property
     def origins(self) -> list[str]:
         return [o.strip() for o in self.frontend_origins.split(",") if o.strip()]

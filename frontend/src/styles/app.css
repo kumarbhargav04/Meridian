@@ -997,3 +997,66 @@ button {
   flex-wrap: wrap;
   gap: 5px;
 }
+
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 6px;
+}
+
+.json-block,
+.report-markdown {
+  margin: 10px 0 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8f9fb;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 520px;
+  overflow-y: auto;
+}
+
+.evidence-stack {
+  display: grid;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.claim-card {
+  border: 1px solid var(--line);
+  box-shadow: none;
+  margin: 0;
+}
+
+.claim-headline {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.claim-text {
+  margin: 8px 0 4px;
+  font-size: 13px;
+}
+
+.evidence-quote {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent, #2b5fd9);
+  background: #f6f8fc;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.check-details {
+  margin-top: 8px;
+}
+
+.check-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+}

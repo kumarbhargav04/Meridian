@@ -188,6 +188,167 @@ export interface ChallengeRecheckResponse {
   task: Task | null;
 }
 
+// Phase 6: extraction schemas, verification results and evidence
+
+export interface SchemaField {
+  name: string;
+  description: string;
+  type: string;
+  required: boolean;
+}
+
+export interface TaskSchema {
+  name: string;
+  description: string;
+  identifier_field: string;
+  fields: SchemaField[];
+}
+
+export interface GeneratedSchema {
+  task_schema: TaskSchema;
+  json_schema: Record<string, unknown>;
+  generator: string;
+  generated_at: string;
+}
+
+export interface EvidenceCheck {
+  passed: boolean;
+  detail: string;
+}
+
+export interface EvidenceClaim {
+  id: string;
+  field: string | null;
+  value: unknown;
+  entity: string;
+  claim: string;
+  quote: string;
+  evidence_text: string;
+  source_url: string;
+  source_title: string;
+  source_adapter: string | null;
+  retrieved_at: string | null;
+  method: string;
+  extraction_method: string;
+  verification_method: string;
+  confidence: number | null;
+  uncertainty: string;
+  status: string;
+  display_status: string;
+  reason: string;
+  checks: Record<string, EvidenceCheck>;
+  duplicate: boolean;
+  duplicate_of: string | null;
+  conflicts_with: string[];
+  corroboration_count: number;
+  corroborated: boolean;
+  record_id?: string | null;
+}
+
+export interface ResultRecord {
+  id: string;
+  source_url: string;
+  source_title: string;
+  source_adapter: string | null;
+  record_index: number;
+  entity: string;
+  values: Record<string, unknown>;
+  field_statuses: Record<string, string>;
+  field_claims: Record<string, string[]>;
+  missing_fields: string[];
+  claims: string[];
+  status: string;
+  display_status: string;
+  reason: string;
+  extraction_status: string;
+  extraction_error: string | null;
+  retrieved_at: string | null;
+}
+
+export interface VerificationSummary {
+  claims?: Record<string, number>;
+  records?: Record<string, number>;
+  total_claims?: number;
+  total_records?: number;
+  duplicates?: number;
+  conflicts?: number;
+  unavailable_sources?: number;
+  extraction_failures?: number;
+  [key: string]: unknown;
+}
+
+export interface ResultSource {
+  url?: string;
+  source_url?: string;
+  title?: string | null;
+  status?: string;
+  error?: string | null;
+  adapter?: string | null;
+  retrieved_at?: string | null;
+  [key: string]: unknown;
+}
+
+export interface VisitedPage {
+  id?: string;
+  url?: string;
+  final_url?: string | null;
+  title?: string | null;
+  status?: string;
+  adapter?: string | null;
+  source_platform?: string | null;
+  retrieved_at?: string | null;
+  text_length?: number | null;
+  error?: string | null;
+  [key: string]: unknown;
+}
+
+export interface ConflictEntry {
+  entity?: string;
+  field?: string;
+  values?: string[];
+  claim_ids?: string[];
+  detail?: string;
+  [key: string]: unknown;
+}
+
+export interface DuplicateEntry {
+  id?: string;
+  duplicate_of?: string;
+  field?: string | null;
+  entity?: string;
+  source_url?: string;
+  [key: string]: unknown;
+}
+
+export interface TaskResultsResponse {
+  task_id: string;
+  status: string;
+  question: string | null;
+  generated_at: string | null;
+  schema: GeneratedSchema | null;
+  records: ResultRecord[];
+  verification_summary: VerificationSummary;
+  report_markdown: string | null;
+  verified_count: number;
+  unverified_count: number;
+  error: string | null;
+}
+
+export interface TaskEvidenceResponse {
+  task_id: string;
+  status: string;
+  claims: EvidenceClaim[];
+  records: ResultRecord[];
+  sources: ResultSource[];
+  pages: VisitedPage[];
+  unavailable_sources: ResultSource[];
+  duplicates: DuplicateEntry[];
+  conflicts: ConflictEntry[];
+  research_results: Array<Record<string, unknown>>;
+  verification_summary: VerificationSummary;
+  report_markdown: string | null;
+}
+
 export class ApiError extends Error {
   status: number;
 
@@ -308,4 +469,10 @@ export const api = {
       `/api/tasks/${encodeURIComponent(taskId)}/challenge/unavailable`,
       reason ? { reason } : {},
     ),
+
+  // Results + evidence (Phase 6)
+  getTaskResults: (taskId: string) =>
+    request<TaskResultsResponse>(`/api/tasks/${encodeURIComponent(taskId)}/results`),
+  getTaskEvidence: (taskId: string) =>
+    request<TaskEvidenceResponse>(`/api/tasks/${encodeURIComponent(taskId)}/evidence`),
 };

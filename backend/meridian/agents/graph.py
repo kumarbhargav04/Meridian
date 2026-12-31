@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import hashlib
-import re
+import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -28,7 +28,6 @@ from meridian.ai import prompts
 from meridian.ai.errors import LLMError
 from meridian.ai.nim_client import NimClient
 from meridian.ai.schemas import (
-    ExtractionOut,
     IntentOut,
     PlanOut,
     RecoveryOut,
@@ -41,6 +40,13 @@ from meridian.browser.challenge import CHALLENGE_SNAPSHOT_SCRIPT, detect_challen
 from meridian.core.config import Settings
 from meridian.core.logging import get_logger, log_extra
 from meridian.core.redaction import redact
+from meridian.extraction import (
+    ExtractionOut,
+    TaskSchemaOut,
+    build_schema_payload,
+)
+from meridian.extraction.pipeline import build_records_and_claims, failure_record_and_claim
+from meridian.extraction.schema import schema_from_payload
 from meridian.research import (
     AdapterRegistry,
     BrowserPage,
@@ -51,10 +57,9 @@ from meridian.research import (
 )
 from meridian.tasks import repository as repo
 from meridian.tasks.events import TaskEventHub
+from meridian.verification import verify_extraction
 
 logger = get_logger(__name__)
-
-MIN_QUOTE_CHARS = 12
 
 
 def safe_error(exc: BaseException) -> str:
@@ -63,18 +68,6 @@ def safe_error(exc: BaseException) -> str:
     if isinstance(exc, TaskExecutionError):
         return redact(str(exc))[:400]
     return redact(f"{exc.__class__.__name__}: {exc}")[:400]
-
-
-def normalize_quote(text: str) -> str:
-    cleaned = (
-        text.replace("\u2019", "'")
-        .replace("\u2018", "'")
-        .replace("\u201c", '"')
-        .replace("\u201d", '"')
-        .replace("\u00a0", " ")
-    )
-    cleaned = re.sub(r"\s+", " ", cleaned).strip().casefold()
-    return cleaned
 
 
 @dataclass
@@ -701,70 +694,198 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
         already = set(state.get("extracted_urls") or [])
         extracted_urls = list(already)
         claims = list(state.get("claims") or [])
+        records = list(state.get("records") or [])
         errors = list(state.get("extraction_errors") or [])
         pages = [page for page in visited if page.get("url") not in already]
+        if not pages:
+            return {
+                "extracted_urls": extracted_urls,
+                "claims": claims,
+                "records": records,
+                "extraction_errors": errors,
+            }
+
+        # 1. Generate the task-specific schema once per task via the LLM (never hardcoded).
+        schema_payload = state.get("output_schema")
+        schema = schema_from_payload(schema_payload)
+        schema_newly_generated = False
+        if schema is None:
+            try:
+                schema_out, _ = await deps.nim.complete_json(
+                    task_id,
+                    "schema",
+                    prompts.schema_messages(
+                        state["prompt"],
+                        state["refined_question"],
+                        list(state.get("key_questions") or []),
+                    ),
+                    TaskSchemaOut,
+                )
+            except LLMError as exc:
+                message = safe_error(exc)
+                errors.append(f"schema: {message}")
+                deps.emit(task_id, "schema.failed", "extraction", {"error": message})
+                for page in pages:
+                    url = page["url"]
+                    extracted_urls.append(url)
+                    if page.get("status") != "loaded" or not page.get("text"):
+                        continue
+                    source_url = page.get("final_url") or url
+                    rec, clm = failure_record_and_claim(
+                        source_url=source_url,
+                        source_title=page.get("title") or "",
+                        source_adapter=page.get("adapter"),
+                        retrieved_at=page.get("retrieved_at"),
+                        error=f"schema generation failed: {message}",
+                    )
+                    records.append(rec)
+                    claims.append(clm)
+                    deps.emit(
+                        task_id,
+                        "extraction.failed",
+                        "extraction",
+                        {"url": source_url, "error": f"schema generation failed: {message}"},
+                    )
+                return {
+                    "extracted_urls": extracted_urls,
+                    "claims": claims,
+                    "records": records,
+                    "extraction_errors": errors,
+                    "output_schema": None,
+                }
+            schema = schema_out
+            schema_payload = build_schema_payload(schema)
+            schema_newly_generated = True
+            repo.update_task(deps.session_factory, task_id, output_schema_json=schema_payload)
+            deps.emit(
+                task_id,
+                "schema.generated",
+                "extraction",
+                {
+                    "name": schema.name,
+                    "description": schema.description,
+                    "identifier_field": schema.identifier,
+                    "fields": schema.field_names,
+                    "generator": "llm",
+                },
+            )
+        schema_json = json.dumps(schema.instruction_dict(), ensure_ascii=False)
+
+        # 2. Extract structured records + evidence claims from each loaded page.
         for page in pages:
             url = page["url"]
             extracted_urls.append(url)
             if page.get("status") != "loaded" or not page.get("text"):
                 continue
             source_url = page.get("final_url") or url
+            source_title = page.get("title") or ""
+            source_adapter = page.get("adapter")
+            retrieved_at = page.get("retrieved_at") or datetime.now(timezone.utc).isoformat()
             deps.emit(task_id, "extraction.started", "extraction", {"url": source_url})
             try:
                 out, _ = await deps.nim.complete_json(
                     task_id,
                     "extract",
                     prompts.extract_messages(
-                        state["refined_question"], source_url, page.get("title", ""), page.get("text", "")
+                        state["refined_question"],
+                        source_url,
+                        source_title,
+                        page.get("text", ""),
+                        schema_json,
                     ),
                     ExtractionOut,
                 )
             except LLMError as exc:
                 message = safe_error(exc)
                 errors.append(f"{source_url}: {message}")
+                rec, clm = failure_record_and_claim(
+                    source_url=source_url,
+                    source_title=source_title,
+                    source_adapter=source_adapter,
+                    retrieved_at=retrieved_at,
+                    error=message,
+                )
+                records.append(rec)
+                claims.append(clm)
                 deps.emit(task_id, "extraction.failed", "extraction", {"url": source_url, "error": message})
                 continue
-            page_claims = [
-                {"claim": c.claim, "quote": c.quote, "source_url": source_url}
-                for c in out.claims
-            ]
-            claims.extend(page_claims)
-            deps.emit(task_id, "claims.extracted", "extraction",
-                      {"url": source_url, "count": len(page_claims)})
-        return {"extracted_urls": extracted_urls, "claims": claims, "extraction_errors": errors}
+            new_records, new_claims, validation_errors = build_records_and_claims(
+                out=out,
+                schema=schema,
+                source_url=source_url,
+                source_title=source_title,
+                source_adapter=source_adapter,
+                retrieved_at=retrieved_at,
+            )
+            records.extend(new_records)
+            claims.extend(new_claims)
+            errors.extend(validation_errors)
+            for validation_error in validation_errors:
+                deps.emit(
+                    task_id,
+                    "extraction.failed",
+                    "extraction",
+                    {"url": source_url, "error": validation_error},
+                )
+            deps.emit(
+                task_id,
+                "claims.extracted",
+                "extraction",
+                {
+                    "url": source_url,
+                    "count": len(new_claims),
+                    "records": len(new_records),
+                    "validation_errors": len(validation_errors),
+                },
+            )
+        update: dict[str, Any] = {
+            "extracted_urls": extracted_urls,
+            "claims": claims,
+            "records": records,
+            "extraction_errors": errors,
+        }
+        if schema_newly_generated:
+            update["output_schema"] = schema_payload
+        return update
 
     @_node(deps, "verification")
     async def verification(state: ResearchState) -> dict[str, Any]:
         task_id = state["task_id"]
-        claims = list(state.get("claims") or [])
-        page_text: dict[str, str] = {}
-        for page in state.get("visited") or []:
-            if page.get("status") == "loaded" and page.get("text"):
-                normalized = normalize_quote(page["text"])
-                page_text[page["url"]] = normalized
-                if page.get("final_url"):
-                    page_text[page["final_url"]] = normalized
-        results: list[dict[str, Any]] = []
-        for claim in claims:
-            quote_norm = normalize_quote(claim.get("quote", ""))
-            source = claim.get("source_url", "")
-            text = page_text.get(source)
-            if text is None:
-                status, reason = "unverified", "source page was not fetched by this task"
-            elif len(quote_norm) < MIN_QUOTE_CHARS:
-                status, reason = "unverified", "quote is too short to be meaningful evidence"
-            elif quote_norm not in text:
-                status, reason = "unverified", "quote was not found verbatim in the fetched page text"
-            else:
-                status, reason = "verified", "quote found verbatim in the fetched page text"
-            results.append(
-                {"claim": claim.get("claim", ""), "quote": claim.get("quote", ""),
-                 "source_url": source, "status": status, "reason": reason}
-            )
-        verified = sum(1 for r in results if r["status"] == "verified")
-        deps.emit(task_id, "claims.verified", "verification",
-                  {"total": len(results), "verified": verified, "unverified": len(results) - verified})
-        return {"verifications": results}
+        schema = schema_from_payload(state.get("output_schema"))
+        outcome = verify_extraction(
+            claims=list(state.get("claims") or []),
+            records=list(state.get("records") or []),
+            schema=schema,
+            pages=list(state.get("visited") or []),
+            max_age_days=deps.settings.verification_max_age_days,
+            min_confidence=deps.settings.verification_min_confidence,
+            allow_private_urls=deps.allow_private_urls,
+        )
+        results = outcome["claims"]
+        summary = outcome["verification_summary"]
+        deps.emit(
+            task_id,
+            "claims.verified",
+            "verification",
+            {
+                "total": len(results),
+                "verified": outcome["verified_count"],
+                "unverified": outcome["unverified_count"],
+                "partially_verified": summary["claims"]["partially_verified"],
+                "conflicting_evidence": summary["claims"]["conflicting_evidence"],
+                "source_unavailable": summary["claims"]["source_unavailable"],
+                "extraction_failed": summary["claims"]["extraction_failed"],
+                "records": summary["total_records"],
+            },
+        )
+        return {
+            "verifications": results,
+            "result_records": outcome["records"],
+            "verification_summary": summary,
+            "unavailable_sources": outcome["unavailable_sources"],
+            "duplicates": outcome["duplicates"],
+            "conflicts": outcome["conflicts"],
+        }
 
     def after_validation(state: ResearchState) -> str:
         results = state.get("verifications") or []
@@ -829,12 +950,21 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
         task_id = state["task_id"]
         verifications = list(state.get("verifications") or [])
         visited = list(state.get("visited") or [])
-        verified = [v for v in verifications if v["status"] == "verified"]
+        records = list(state.get("result_records") or [])
+        schema_payload = state.get("output_schema")
+        summary = dict(state.get("verification_summary") or {})
+        schema = schema_from_payload(schema_payload)
+        verified = [
+            v for v in verifications if v["status"] == "verified" and not v.get("duplicate")
+        ]
         unverified = [v for v in verifications if v["status"] != "verified"]
+        verified_records = [r for r in records if r.get("status") == "verified"]
         unavailable_count = sum(
             1 for p in visited if p.get("status") in ("source_unavailable", "blocked")
         )
         generated_at = datetime.now(timezone.utc).isoformat()
+        claim_counts = summary.get("claims") or {}
+        record_counts = summary.get("records") or {}
         lines: list[str] = [
             "# Research Report",
             "",
@@ -847,19 +977,52 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
             f"- Unverified claims excluded from findings: {len(unverified)}",
             f"- Pages fetched: {sum(1 for p in visited if p.get('status') == 'loaded')} of {len(visited)} attempted",
             f"- Sources unavailable / blocked: {unavailable_count}",
-            "",
-            "## Verified findings",
         ]
+        if claim_counts:
+            lines.append(
+                "- Verification states: "
+                f"Verified {claim_counts.get('verified', 0)} · "
+                f"Partially Verified {claim_counts.get('partially_verified', 0)} · "
+                f"Conflicting Evidence {claim_counts.get('conflicting_evidence', 0)} · "
+                f"Unverified {claim_counts.get('unverified', 0)} · "
+                f"Source Unavailable {claim_counts.get('source_unavailable', 0)} · "
+                f"Extraction Failed {claim_counts.get('extraction_failed', 0)}"
+            )
+        if schema is not None:
+            lines.append(
+                f"- Task extraction schema: `{schema.name}` (identifier: `{schema.identifier}`) — "
+                f"fields: {', '.join(f'`{f.name}`: {f.type}' for f in schema.fields)}"
+            )
+        lines += ["", "## Verified findings"]
         if verified:
             for index, item in enumerate(verified, start=1):
+                confidence = item.get("confidence")
+                conf_text = f"{float(confidence):.2f}" if isinstance(confidence, (int, float)) else "n/a"
                 lines += [
                     f"### {index}. {item['claim']}",
                     f"> {item['quote']}",
                     f"Source: {item['source_url']}",
+                    f"Retrieved: {item.get('retrieved_at') or 'unknown'} · "
+                    f"Confidence: {conf_text} ({item.get('uncertainty', 'unknown')} uncertainty) · "
+                    f"Method: {item.get('extraction_method') or 'llm_extraction'}",
                     "",
                 ]
         else:
             lines += ["No claim could be verified against the fetched page text.", ""]
+        if schema is not None and verified_records:
+            lines += ["## Verified records", ""]
+            lines.append("| " + " | ".join(schema.field_names) + " | Status | Source |")
+            lines.append("| " + " | ".join("---" for _ in schema.field_names) + " | --- | --- |")
+            for record in verified_records:
+                values = record.get("values") or {}
+                cells = [
+                    str(values.get(name, "—")).replace("|", "\\|").replace("\n", " ")
+                    for name in schema.field_names
+                ]
+                lines.append(
+                    "| " + " | ".join(cells) + f" | Verified | {record.get('source_url')} |"
+                )
+            lines.append("")
         if unverified:
             lines += ["## Unverified claims (not counted as findings)", ""]
             for item in unverified:
@@ -899,13 +1062,20 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
             "verified_count": len(verified),
             "unverified_count": len(unverified),
             "claims": verifications,
+            "records": records,
+            "schema": schema_payload,
+            "verification_summary": summary,
+            "unavailable_sources": list(state.get("unavailable_sources") or []),
+            "duplicates": list(state.get("duplicates") or []),
+            "conflicts": list(state.get("conflicts") or []),
             "sources": [
                 {"url": p["url"], "final_url": p.get("final_url"), "title": p.get("title"),
                  "status": p.get("status"), "text_length": p.get("text_length", 0),
                  "content_hash": p.get("content_hash"), "error": p.get("error"),
                  "adapter": p.get("adapter"), "source_adapter": p.get("adapter"),
                  "source": p.get("source"), "snippet": p.get("snippet"),
-                 "evidence_count": p.get("evidence_count", 0)}
+                 "evidence_count": p.get("evidence_count", 0),
+                 "retrieved_at": p.get("retrieved_at")}
                 for p in visited
             ],
             "research_results": research_results,
@@ -920,7 +1090,9 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
                   {"verified": len(verified), "unverified": len(unverified),
                    "sources": len(visited), "sources_unavailable": unavailable_count,
                    "adapters": sorted({str(p.get("adapter")) for p in visited if p.get("adapter")}),
-                   "markdown_chars": len(markdown)})
+                   "markdown_chars": len(markdown),
+                   "records": len(records),
+                   "record_counts": record_counts})
         return {
             "report_markdown": markdown,
             "report": result,

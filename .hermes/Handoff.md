@@ -11,6 +11,41 @@ Notes, observations, and changes per session (formatted like `CHANGELOG.md`). Da
   - `Fix: handle empty model list`
   - `Feat: add task pause endpoint`
 
+## [2027-01-01] — Phase 6 complete: Extraction and Verification
+### Added / Changed
+- New `backend/meridian/extraction/`: `TaskSchemaOut`/`FieldSpec` validation (1–12 snake_case
+  fields, strict types, reserved metadata + Pydantic-reserved names rejected), dynamic Pydantic
+  record model + JSON Schema, extraction prompt/output models and `build_records_and_claims`
+  with full claim provenance; missing required fields keep present values for missing-field
+  checks.
+- New `backend/meridian/verification/engine.py`: deterministic `verify_extraction()` (no LLM)
+  covering URL policy, availability, schema membership, verbatim quote containment (12–2000
+  normalised chars), value quality (calendar-valid ISO dates), freshness (future timestamps
+  rejected), downgrade-only confidence, duplicates, cross-source corroboration/conflicts, missing
+  fields, extraction quality, with exact six states and labels; LLM assertion/confidence never
+  yields Verified.
+- Graph: schema generation once per task (`purpose="schema"`, untrusted envelope), per-page
+  extraction validated against generated schema, honest `schema.failed`/`extraction.failed`
+  events, verification node, report from verified/attributed data only; `output_schema_json`
+  persisted and reset on retry; unique verified counts consistent.
+- APIs `GET /api/tasks/{id}/results` + `/evidence`; config `VERIFICATION_MAX_AGE_DAYS=30`,
+  `VERIFICATION_MIN_CONFIDENCE=0.5`.
+- Frontend Results + Evidence Viewer pages, shared `VerificationBits`, App routing, tests and
+  fixtures; all visible controls work.
+- Independent reviewer subagent completed: 0 Blocking, 6 Should-fix, 5 Nits. All Should-fix
+  implemented with tests; nits (unique verified counts, future timestamps, calendar dates,
+  report/result consistency) handled; remaining note documented (url-typed extracted values
+  validated for syntax, not public-host policy, since they are data).
+### Verification
+- Full gate `scripts/test_all.ps1` → exit 0, 7/7 PASS: Rust fmt/clippy clean + cargo test
+  **43 passed** + build; pytest **245 passed, 3 skipped** (live NIM BLOCKED; opt-in live research
+  BLOCKED ×2); vitest **8 files / 34 passed**; frontend typecheck + production build.
+- Focused Phase 6 tests: `test_verification_engine.py` 19 passed, `test_extraction_verification.py`
+  6 passed, prompts/schemas 17 passed; full gate re-run after review fixes passed (exact counts in `docs/PHASE_6_REPORT.md`).
+- Docs: `docs/PHASE_6_REPORT.md`, `docs/PHASE_PLAN.md`, `README.md`, `.env.example`,
+  `.hermes/ARCHITECTURE.md` §17, `SECURITY.md`, `TEST_PLAN.md` §10, `DEVELOPMENT_STATUS.md`,
+  `CHANGELOG.md`.
+
 ## [2026-12-31] — Phase 5 complete: Multi-Website Research
 ### Added / Changed
 - New `backend/meridian/research/` package: normalized `ResearchResult`/`Evidence` model, bounded

@@ -27,16 +27,21 @@ from tests.fakes import TEST_API_KEY, FakeBrowser, NimStub
 
 PAGE_1 = "https://fixture.example/page-1"
 TEXT_1 = "The capital of Testland is Fixture City. Fixture pages never touch the network."
-CLAIM_1 = {
-    "claim": "The capital of Testland is Fixture City.",
-    "quote": "The capital of Testland is Fixture City.",
-    "source_url": PAGE_1,
-}
-FABRICATED = {
-    "claim": "Fixture City is on Mars.",
-    "quote": "Fixture City is on Mars and has canals.",
-    "source_url": PAGE_1,
-}
+FINDING_1 = "The capital of Testland is Fixture City."
+QUOTE_1 = "The capital of Testland is Fixture City."
+FABRICATED = "Fixture City is on Mars."
+FABRICATED_QUOTE = "Fixture City is on Mars and has canals."
+
+
+def rec(finding: str, quote: str, confidence: float = 0.9) -> dict[str, Any]:
+    return {
+        "values": {"finding": finding},
+        "evidence": [{"field": "finding", "quote": quote, "confidence": confidence}],
+    }
+
+
+def findings(*records: dict[str, Any]) -> dict[str, Any]:
+    return {"records": list(records)}
 HIGH_RISK = {"risk_level": "high", "reasons": ["Touches an account"], "requires_approval": True}
 
 
@@ -211,6 +216,8 @@ def test_get_list_delete_and_not_found_envelopes(tmp_path: Path) -> None:
             ("get", f"/api/tasks/{missing}/events"),
             ("get", f"/api/tasks/{missing}/plan"),
             ("get", f"/api/tasks/{missing}/pages"),
+            ("get", f"/api/tasks/{missing}/results"),
+            ("get", f"/api/tasks/{missing}/evidence"),
             ("get", f"/api/tasks/{missing}/llm-calls"),
             ("get", f"/api/tasks/{missing}/approvals"),
             ("get", f"/api/tasks/{missing}/events/stream"),
@@ -222,6 +229,11 @@ def test_get_list_delete_and_not_found_envelopes(tmp_path: Path) -> None:
         task = create(client)
         assert client.get(f"/api/tasks/{task['id']}/plan").json() == {"plan": None}
         assert client.get(f"/api/tasks/{task['id']}/pages").json() == {"pages": []}
+        empty_results = client.get(f"/api/tasks/{task['id']}/results").json()
+        assert empty_results["schema"] is None and empty_results["records"] == []
+        assert empty_results["report_markdown"] is None and empty_results["verified_count"] == 0
+        empty_evidence = client.get(f"/api/tasks/{task['id']}/evidence").json()
+        assert empty_evidence["claims"] == [] and empty_evidence["sources"] == []
         assert client.get(f"/api/tasks/{task['id']}/llm-calls").json() == {"calls": []}
         assert client.get(f"/api/tasks/{task['id']}/approvals").json() == {"approvals": []}
         # lifecycle commands are rejected in the wrong state
@@ -272,7 +284,7 @@ def test_start_without_api_key_fails_honestly_with_not_configured(tmp_path: Path
 # --------------------------------------------------------------------------- full flow
 def test_full_stub_flow_with_artifacts_and_sse_replay(tmp_path: Path) -> None:
     with api_app(tmp_path) as (client, stub, browser, app):
-        stub.set("extract", {"claims": [CLAIM_1, FABRICATED]})
+        stub.set("extract", findings(rec(FINDING_1, QUOTE_1), rec(FABRICATED, FABRICATED_QUOTE)))
         created = client.post(
             "/api/tasks",
             json={"prompt": "What is the capital of Testland?", "title": "Testland research", "auto_start": True},
@@ -295,7 +307,7 @@ def test_full_stub_flow_with_artifacts_and_sse_replay(tmp_path: Path) -> None:
         pages = client.get(f"/api/tasks/{task_id}/pages").json()["pages"]
         assert len(pages) == 1 and pages[0]["url"] == PAGE_1 and pages[0]["status"] == "loaded"
         calls = client.get(f"/api/tasks/{task_id}/llm-calls").json()["calls"]
-        assert [c["purpose"] for c in calls] == ["intent", "plan", "risk", "sites", "extract"]
+        assert [c["purpose"] for c in calls] == ["intent", "plan", "risk", "sites", "schema", "extract"]
         assert all(c["status"] == "ok" for c in calls)
         assert client.get(f"/api/tasks/{task_id}/approvals").json()["approvals"] == []
         assert task["pending_approval"] is None and task["running"] is False
@@ -336,7 +348,7 @@ def test_full_stub_flow_with_artifacts_and_sse_replay(tmp_path: Path) -> None:
 
 def test_live_sse_stream_receives_events_while_task_runs(tmp_path: Path) -> None:
     with api_app(tmp_path) as (client, stub, _browser, _app):
-        stub.set("extract", {"claims": [CLAIM_1]})
+        stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
         stub.block("extract")
         task_id = create(client, auto_start=True)["id"]
         wait_until(lambda: len(stub.calls_for("extract")) == 1, what="extract call in flight")
@@ -374,7 +386,7 @@ def test_live_sse_stream_receives_events_while_task_runs(tmp_path: Path) -> None
 # --------------------------------------------------------------------------- pause / resume
 def test_pause_and_resume_via_api_preserves_progress(tmp_path: Path) -> None:
     with api_app(tmp_path) as (client, stub, browser, _app):
-        stub.set("extract", {"claims": [CLAIM_1]})
+        stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
         stub.block("sites")
         task_id = create(client, auto_start=True)["id"]
         wait_until(lambda: len(stub.calls_for("sites")) == 1, what="sites call in flight")
@@ -420,7 +432,7 @@ def test_pause_and_resume_via_api_preserves_progress(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- cancel
 def test_cancel_running_task_stops_and_is_not_resumable(tmp_path: Path) -> None:
     with api_app(tmp_path) as (client, stub, browser, _app):
-        stub.set("extract", {"claims": [CLAIM_1]})
+        stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
         stub.block("extract")
         task_id = create(client, auto_start=True)["id"]
         wait_until(lambda: len(stub.calls_for("extract")) == 1, what="extract call in flight")
@@ -444,7 +456,7 @@ def test_cancel_running_task_stops_and_is_not_resumable(tmp_path: Path) -> None:
 def test_cancel_paused_queued_and_awaiting_approval(tmp_path: Path) -> None:
     with api_app(tmp_path, task_max_concurrent=1) as (client, stub, browser, _app):
         # --- paused task
-        stub.set("extract", {"claims": [CLAIM_1]})
+        stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
         stub.block("sites")
         first = create(client, prompt="First paused task", auto_start=True)["id"]
         wait_until(lambda: len(stub.calls_for("sites")) == 1, what="sites in flight")
@@ -494,14 +506,14 @@ def test_cancel_paused_queued_and_awaiting_approval(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- retry
 def test_retry_failed_task_resets_evidence_and_reruns(tmp_path: Path) -> None:
     with api_app(tmp_path, task_max_recovery_attempts=0) as (client, stub, browser, _app):
-        stub.set("extract", {"claims": [FABRICATED]})
+        stub.set("extract", findings(rec(FABRICATED, FABRICATED_QUOTE)))
         task_id = create(client, auto_start=True)["id"]
         failed = wait_for(client, task_id, "failed")
         assert failed["result"]["verified_count"] == 0
         assert len(client.get(f"/api/tasks/{task_id}/pages").json()["pages"]) == 1
 
         # retry with better evidence available
-        stub.set("extract", {"claims": [CLAIM_1]})
+        stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
         response = client.post(f"/api/tasks/{task_id}/retry")
         assert response.status_code == 202 and response.json()["status"] == "queued"
         completed = wait_for(client, task_id, "completed")
@@ -524,7 +536,7 @@ def test_retry_failed_task_resets_evidence_and_reruns(tmp_path: Path) -> None:
 def test_approval_approve_and_reject_flows_via_api(tmp_path: Path) -> None:
     with api_app(tmp_path) as (client, stub, browser, app):
         stub.set("risk", HIGH_RISK)
-        stub.set("extract", {"claims": [CLAIM_1]})
+        stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
 
         # --- approve
         task_id = create(client, prompt="Open pages for research", auto_start=True)["id"]
@@ -593,7 +605,7 @@ def test_approval_approve_and_reject_flows_via_api(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- queue / concurrency
 def test_queue_respects_concurrency_limit(tmp_path: Path) -> None:
     with api_app(tmp_path, task_max_concurrent=1) as (client, stub, _browser, _app):
-        stub.set("extract", {"claims": [CLAIM_1]})
+        stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
         stub.block("extract")
         first = create(client, prompt="First task", auto_start=True)["id"]
         wait_until(lambda: len(stub.calls_for("extract")) == 1, what="first task in extraction")
@@ -616,7 +628,7 @@ def test_queue_respects_concurrency_limit(tmp_path: Path) -> None:
 
 def test_delete_active_task_is_conflict_but_paused_task_can_be_deleted(tmp_path: Path) -> None:
     with api_app(tmp_path) as (client, stub, _browser, app):
-        stub.set("extract", {"claims": [CLAIM_1]})
+        stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
         stub.block("extract")
         task_id = create(client, auto_start=True)["id"]
         wait_until(lambda: len(stub.calls_for("extract")) == 1, what="extract in flight")
@@ -639,7 +651,7 @@ def test_delete_active_task_is_conflict_but_paused_task_can_be_deleted(tmp_path:
 # --------------------------------------------------------------------------- restart recovery
 def test_tasks_interrupted_by_restart_become_paused_and_can_resume(tmp_path: Path) -> None:
     stub = NimStub()
-    stub.set("extract", {"claims": [CLAIM_1]})
+    stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
     browser = FakeBrowser({PAGE_1: {"title": "Fixture One", "text": TEXT_1}})
     settings = make_settings(
         tmp_path, engine_autostart=False, nvidia_api_key=TEST_API_KEY, task_max_concurrent=2
@@ -706,7 +718,7 @@ def test_decision_waits_for_worker_cleanup_instead_of_transient_conflict(tmp_pat
     """A decision arriving while the worker is still finishing must not 409."""
     stub = NimStub()
     stub.set("risk", HIGH_RISK)
-    stub.set("extract", {"claims": [CLAIM_1]})
+    stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
     browser = FakeBrowser({PAGE_1: {"title": "Fixture One", "text": TEXT_1}})
     app = create_app(
         make_settings(tmp_path, engine_autostart=False, nvidia_api_key=TEST_API_KEY),
@@ -747,7 +759,7 @@ def test_events_stream_for_awaiting_approval_stays_open_until_terminal(tmp_path:
     """A client reconnecting while a task waits for approval gets history, then the rest."""
     with api_app(tmp_path) as (client, stub, _browser, _app):
         stub.set("risk", HIGH_RISK)
-        stub.set("extract", {"claims": [CLAIM_1]})
+        stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
         task_id = create(client, prompt="Needs approval", auto_start=True)["id"]
         wait_for(client, task_id, "awaiting_approval")
         history = client.get(f"/api/tasks/{task_id}/events").json()["events"]

@@ -135,16 +135,26 @@ def test_full_task_with_real_browser_and_stub_llm(tmp_path: Path, fixture_site: 
     stub.set(
         "extract",
         {
-            "claims": [
+            "records": [
                 {
-                    "claim": "The capital of Testland is Fixture City.",
-                    "quote": "The capital of Testland is Fixture City.",
-                    "source_url": page_1,
+                    "values": {"finding": "The capital of Testland is Fixture City."},
+                    "evidence": [
+                        {
+                            "field": "finding",
+                            "quote": "The capital of Testland is Fixture City.",
+                            "confidence": 0.9,
+                        }
+                    ],
                 },
                 {
-                    "claim": "Fixture City is on Mars.",
-                    "quote": "Fixture City is on Mars and has canals.",
-                    "source_url": page_1,
+                    "values": {"finding": "Fixture City is on Mars."},
+                    "evidence": [
+                        {
+                            "field": "finding",
+                            "quote": "Fixture City is on Mars and has canals.",
+                            "confidence": 0.9,
+                        }
+                    ],
                 },
             ]
         },

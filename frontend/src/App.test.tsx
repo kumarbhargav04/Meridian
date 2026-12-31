@@ -71,13 +71,24 @@ describe('App shell', () => {
     expect(screen.queryByText(/not implemented yet/i)).not.toBeInTheDocument();
   });
 
-  it('shows honest roadmap placeholders for unbuilt sections without fake controls', async () => {
+  it('navigates to the real Research Results and Evidence Viewer pages', async () => {
     mockApi();
     render(<App />);
     await userEvent.click(screen.getByRole('button', { name: 'Research Results' }));
     expect(await screen.findByRole('heading', { name: 'Research Results' })).toBeInTheDocument();
+    expect(screen.queryByText(/not implemented yet/i)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Evidence Viewer' }));
+    expect(await screen.findByRole('heading', { name: 'Evidence Viewer' })).toBeInTheDocument();
+    expect(screen.queryByText(/not implemented yet/i)).not.toBeInTheDocument();
+  });
+
+  it('shows honest roadmap placeholders for unbuilt sections without fake controls', async () => {
+    mockApi();
+    render(<App />);
+    await userEvent.click(screen.getByRole('button', { name: 'Voice Assistant' }));
+    expect(await screen.findByRole('heading', { name: 'Voice Assistant' })).toBeInTheDocument();
     expect(screen.getByText(/not implemented yet/i)).toBeInTheDocument();
-    expect(screen.getByText(/Planned · Phase 6/)).toBeInTheDocument();
+    expect(screen.getByText(/Planned · Phase 7/)).toBeInTheDocument();
     expect(screen.queryAllByRole('textbox')).toHaveLength(0);
   });
 

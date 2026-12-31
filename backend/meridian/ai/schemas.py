@@ -90,16 +90,6 @@ class SiteSelectionOut(StrictModel):
     sites: list[SiteChoice] = Field(min_length=1, max_length=6)
 
 
-class ClaimOut(StrictModel):
-    claim: str = Field(min_length=5, max_length=1000)
-    quote: str = Field(min_length=5, max_length=2000)
-    source_url: str = Field(min_length=8, max_length=2048)
-
-
-class ExtractionOut(StrictModel):
-    claims: list[ClaimOut] = Field(default_factory=list, max_length=12)
-
-
 class RecoveryOut(StrictModel):
     next_url: str | None = None
     reason: str = Field(min_length=3, max_length=500)
@@ -110,3 +100,32 @@ class RecoveryOut(StrictModel):
         if value is None:
             return None
         return validate_syntax_url(value)
+
+
+# Phase 6: task-specific extraction schema + structured extraction output live in
+# `meridian.extraction.models`; re-exported here for backwards-compatible imports.
+from meridian.extraction.models import (  # noqa: E402
+    ExtractedEvidence,
+    ExtractedRecord,
+    ExtractionOut,
+    FieldSpec,
+    TaskSchemaOut,
+)
+
+__all__ = [
+    "ExtractedEvidence",
+    "ExtractedRecord",
+    "ExtractionOut",
+    "FieldSpec",
+    "IntentOut",
+    "PlanOut",
+    "PlanStep",
+    "RecoveryOut",
+    "RiskOut",
+    "SiteChoice",
+    "SiteSelectionOut",
+    "StrictModel",
+    "TaskSchemaOut",
+    "validate_public_url",
+    "validate_syntax_url",
+]

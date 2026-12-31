@@ -465,6 +465,7 @@ def reset_task_for_retry(factory: SessionFactory, task_id: str) -> Task | None:
         task.status = STATUS_CREATED
         task.current_phase = None
         task.risk_level = None
+        task.output_schema_json = None
         task.result_json = None
         task.error = None
         task.started_at = None

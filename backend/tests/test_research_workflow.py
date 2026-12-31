@@ -33,11 +33,19 @@ TEXT_1 = (
     "Meridian fixtures are deterministic local pages. The capital of Testland is Fixture City. "
     "Fixture pages never touch the network."
 )
-CLAIM_1 = {
-    "claim": "The capital of Testland is Fixture City.",
-    "quote": "The capital of Testland is Fixture City.",
-    "source_url": PAGE_1,
-}
+FINDING_1 = "The capital of Testland is Fixture City."
+QUOTE_1 = "The capital of Testland is Fixture City."
+
+
+def rec(finding: str, quote: str, confidence: float = 0.9) -> dict[str, Any]:
+    return {
+        "values": {"finding": finding},
+        "evidence": [{"field": "finding", "quote": quote, "confidence": confidence}],
+    }
+
+
+def findings(*records: dict[str, Any]) -> dict[str, Any]:
+    return {"records": list(records)}
 GITHUB_URL = "https://github.com/octocat/Hello-World"
 YOUTUBE_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 REDDIT_URL = "https://www.reddit.com/r/Python/comments/abc123/fixture_post/"
@@ -200,8 +208,8 @@ async def test_research_node_runs_platform_adapters_and_reports_sources_honestly
         def extract(messages: list[dict[str, str]]) -> str:
             url = page_url_of(messages)
             if url == GITHUB_URL:
-                return json.dumps({"claims": [CLAIM_1]})
-            return json.dumps({"claims": []})
+                return json.dumps(findings(rec(FINDING_1, QUOTE_1)))
+            return json.dumps(findings())
 
         h.stub.set("extract", extract)
         task_id = h.new_task()
@@ -326,7 +334,7 @@ async def test_general_browser_path_and_unavailable_platform_source_mix(tmp_path
                 ]
             },
         )
-        h.stub.set("extract", {"claims": [CLAIM_1]})
+        h.stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
         task_id = h.new_task()
         deps = h.make_deps()
         final = await build_graph(deps, cp).ainvoke(
@@ -396,7 +404,7 @@ async def test_reddit_blocked_in_workflow_does_not_abort_other_sources(tmp_path:
                 ]
             },
         )
-        h.stub.set("extract", {"claims": [CLAIM_1]})
+        h.stub.set("extract", findings(rec(FINDING_1, QUOTE_1)))
         task_id = h.new_task()
         deps = h.make_deps()
         final = await build_graph(deps, cp).ainvoke(

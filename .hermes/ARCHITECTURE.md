@@ -619,3 +619,63 @@ no visible window for manual CAPTCHA handoff).
   `test_research_integration.py` (real Rust engine + Chromium: JS-rendered fixture page verified,
   fixture challenge reported Source Unavailable), and opt-in `test_live_research.py`
   (`MERIDIAN_RUN_LIVE_RESEARCH=1`; honesty invariants for real network calls, default skipped).
+
+## 17. Phase 6 extraction and verification
+
+- **LLM-generated task-specific schema (`meridian.extraction`):** a dedicated NIM call
+  (`purpose="schema"`, system prompt marked as the schema generation node, fetched prompt/refined
+  question/key questions wrapped in one `<untrusted_content>` envelope) produces a
+  `TaskSchemaOut` (`name`, `description`, `identifier_field`, `fields[{name, description, type,
+  required}]`, 1–12 unique snake_case fields, allowed types `string|url|date|number|integer|
+  boolean|list_string`, reserved names rejected). `schema.py` materialises it into a dynamic
+  Pydantic model (`extra="forbid"`, `Strict*` types, optional fields default `None`) and a JSON
+  Schema payload persisted in `tasks.output_schema_json` (also stored in result/state and
+  returned by `GET /api/tasks/{id}/results`). There is no hardcoded per-task schema; failure to
+  generate a schema marks a task `Extraction Failed` honestly (no crash, no verified output).
+- **Extraction models/pipeline:** the extraction prompt receives the generated schema JSON and
+  must return `{"records":[{"values": {field: value}, "evidence": [{"field", "quote",
+  "confidence"}]}]}`. `ExtractionOut` validates the outer shape; each record's `values` is
+  validated against the dynamic Pydantic model. `build_records_and_claims` builds normalized
+  records plus claims carrying `field`, `value`, `entity`, `quote`/`evidence_text`,
+  `source_url` (pinned to the fetched page), `retrieved_at`, extraction method,
+  `confidence`/`uncertainty`; malformed records/LLM failures emit honest `extraction.failed`
+  placeholders (`extraction_failed`) instead of dropping data silently.
+- **Deterministic verification engine (`meridian.verification.engine.verify_extraction`):**
+  pure function over claims, records, generated schema, visited pages and clock. Checks:
+  URL validation (public URL policy unless fixture override), source availability tracking,
+  evidence-quote presence/quality (12–2000 normalized chars), verbatim quote containment in
+  fetched page text, schema field membership, value quality by field type (URL/date/number/
+  boolean/list), freshness against `VERIFICATION_MAX_AGE_DAYS`, confidence threshold
+  (`VERIFICATION_MIN_CONFIDENCE`) as a downgrade-only check, duplicate detection
+  (source+entity+field+value+quote signature), cross-source comparison (distinct-source
+  corroboration and conflicting normalized values for the same entity/field → all involved
+  claims become `Conflicting Evidence`), and missing required fields (synthetic `Unverified`
+  missing-field claims; record `missing_fields`). Exact states/labels: `verified` ("Verified"),
+  `partially_verified` ("Partially Verified"), `conflicting_evidence` ("Conflicting Evidence"),
+  `unverified` ("Unverified"), `source_unavailable` ("Source Unavailable"),
+  `extraction_failed` ("Extraction Failed"). Only all-passing evidence yields `Verified`; the
+  LLM assertion/confidence alone can never verify anything. Unavailable pages without claims
+  get synthetic `Source Unavailable` claim+record entries; record status aggregates its field
+  claims with severity precedence.
+- **Workflow (`agents/graph.py`):** `extraction` node generates/persists the schema once per
+  task, calls extraction per loaded page, validates and persists records/claims, emits
+  `schema.generated`/`schema.failed`, `extraction.failed`, `claims.extracted`; verification node
+  calls `verify_extraction` and emits `claims.verified` with per-state counts; report node
+  renders markdown only from verified/attributed data plus honest unverified/unavailable
+  sections, an optional verified-records table, schema name and verification-state summary;
+  result includes `schema`, `records`, `verification_summary`, `unavailable_sources`,
+  `duplicates`, `conflicts`, enriched `claims`, `sources` with `retrieved_at`. Retry resets
+  `output_schema_json`.
+- **APIs (`api/routes_tasks.py`):** `GET /api/tasks/{id}/results` (status, question,
+  generated_at, schema, records, verification_summary, report_markdown, verified/unverified
+  counts, error; empty safe defaults) and `GET /api/tasks/{id}/evidence` (claims, records,
+  sources, visited pages, unavailable_sources, duplicates, conflicts, research_results,
+  verification_summary, report_markdown). Both return 404 `task_not_found` for unknown tasks.
+- **Frontend:** `ResultsPage` (task picker, summary badges, task-specific schema field table +
+  JSON Schema toggle, dynamic-column records table with per-field verification pills, report
+  viewer + Markdown download) and `EvidencePage` (status/search filters, claim cards with
+  quote, source link, retrieval time, extraction/verification method, confidence/uncertainty,
+  expandable deterministic checks, conflicts, duplicates, sources/unavailable sources, visited
+  pages). Both use real `/results` and `/evidence` API data and every visible control works.
+- **Config:** `VERIFICATION_MAX_AGE_DAYS` (default 30, 1–3650) and
+  `VERIFICATION_MIN_CONFIDENCE` (default 0.5, 0–1).

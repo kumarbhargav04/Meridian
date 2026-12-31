@@ -155,3 +155,41 @@ Each phase report ends with a `BLOCKED / NOT TESTED` table listing anything not 
 - Full gate `scripts/test_all.ps1` → 7/7 PASS (Rust fmt/clippy/test/build, pytest, vitest,
   frontend build), exit 0. Exact pytest counts recorded in `docs/PHASE_5_REPORT.md`; live NIM
   remains skipped honestly (`BLOCKED: NVIDIA_API_KEY not configured`).
+
+## 10. Phase 6 test notes (implemented)
+
+- `backend/tests/test_verification_engine.py` (17 tests, no network/LLM): dynamic schema
+  materialisation (Pydantic model extra-forbid + JSON Schema required/additionalProperties,
+  round-trip payload, invalid persisted schema → None), exact six state/label constants,
+  verified requires all deterministic checks and exposes value/source URL/quote/retrieved_at/
+  method/confidence/uncertainty/checks, LLM assertion with confidence 1.0 on a fabricated quote
+  → Unverified, verified quote without value→evidence association → Unverified, stale retrieval
+  and low confidence → Partially Verified, missing required field → missing_fields + Partially
+  Verified record, cross-source conflict (42 vs 99) → Conflicting Evidence on all claims/records,
+  cross-source corroboration counted by distinct sources, duplicate detection counts unique
+  claims only, short/non-verbatim/unknown-field/bad URL/bad date/bad URL-value/unfetched-page
+  → Unverified with failed check, URL policy blocks private hosts unless fixture override,
+  unavailable/blocked/failed pages → Source Unavailable (synthetic claim+record when unclaimed),
+  schema validation/LLM/schema-missing failures → Extraction Failed never Verified.
+- `backend/tests/test_extraction_verification.py` (6 workflow/API tests, stub NIM + fake
+  browser): custom LLM-generated book schema (string/number/boolean/url/date/list_string)
+  drives extraction, schema call precedes extraction, extracted records validate and all six
+  claims verify (6 verified), result/evidence APIs expose full provenance and no API key,
+  cross-source price conflict fails task without promoting conflicting findings, schema
+  generation failure and schema validation failure report Extraction Failed honestly with
+  events, unavailable source tracked in claims/records/evidence/results, 404s for missing task.
+- `backend/tests/test_prompts_and_schemas.py`: schema prompt builder, untrusted-envelope
+  containment, TaskSchemaOut/ExtractionOut validation rules (duplicates, reserved names, field
+  limits, extra forbid, confidence bounds).
+- Existing workflow/API/research suites updated for the schema + records extraction shape
+  (`test_graph_workflow.py`, `test_tasks_api.py`, `test_tasks_integration.py`,
+  `test_research_workflow.py`, `test_research_integration.py`); fixture task schema is generated
+  via the stub `schema` purpose (no hardcoded production schema).
+- Frontend: `ResultsPage.test.tsx` (selected task, dynamic schema columns/values/statuses,
+  summary badges, JSON Schema toggle, report + Markdown download, schema-failed empty state,
+  backend error) and `EvidencePage.test.tsx` (claim provenance fields, checks, status+search
+  filters, sources/unavailable/visited pages, conflicts/duplicates, refresh, error), plus
+  updated App shell navigation test.
+- Full gate `scripts/test_all.ps1` → 7/7 PASS (Rust fmt/clippy/test/build, pytest, vitest,
+  frontend build), exit 0. Exact pytest/vitest counts recorded in `docs/PHASE_6_REPORT.md`;
+  live NIM remains skipped honestly (`BLOCKED: NVIDIA_API_KEY not configured`).

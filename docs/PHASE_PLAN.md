@@ -91,13 +91,13 @@ explicitly and never reported as passed.
 - [x] Independent review done; report + status updated.
 
 ### Phase 6 — Extraction and Verification
-- [ ] LLM-generated task-specific extraction schema (Pydantic/JSON Schema) — no hardcoded per-task schema.
-- [ ] Claim/evidence extraction with all required fields (value, source URL, evidence text, retrieved_at, method, status, confidence).
-- [ ] Verification engine: URL validation, evidence association, dedup, cross-source compare, contradiction detection, missing fields, freshness, schema validation, availability tracking, quality checks; states exactly as specified.
-- [ ] Unit tests prove each verification state and that LLM assertion alone never yields Verified.
-- [ ] Results + Evidence Viewer UI pages with real data.
-- [ ] Report generation using only verified/attributed data.
-- [ ] Independent review done; report + status updated.
+- [x] LLM-generated task-specific extraction schema (Pydantic/JSON Schema) — no hardcoded per-task schema.
+- [x] Claim/evidence extraction with all required fields (value, source URL, evidence text, retrieved_at, method, status, confidence).
+- [x] Verification engine: URL validation, evidence association, dedup, cross-source compare, contradiction detection, missing fields, freshness, schema validation, availability tracking, quality checks; states exactly as specified.
+- [x] Unit tests prove each verification state and that LLM assertion alone never yields Verified.
+- [x] Results + Evidence Viewer UI pages with real data.
+- [x] Report generation using only verified/attributed data.
+- [x] Independent review done; report + status updated.
 
 ### Phase 7 — Voice
 - [ ] STT evaluation with **Telegram TinyASR** (`dkaraush/tinyasr` + `TelegramMessenger/TinyASR`, Apache 2.0, Rust + bundled Silero VAD) as the primary English/Telugu candidate, benchmarked alongside Moonshine Voice and `faster-whisper` (Tenglish/code-switching fallback) — with real audio tests (90-utterance EN/TE/Tenglish set) and documented results (unsupported → documented).

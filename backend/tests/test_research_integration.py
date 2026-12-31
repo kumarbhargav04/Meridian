@@ -149,11 +149,12 @@ def test_real_browser_renders_general_page_and_reports_challenge_source_unavaila
     stub.set(
         "extract",
         {
-            "claims": [
+            "records": [
                 {
-                    "claim": "The capital of Testland is Fixture City.",
-                    "quote": EVIDENCE_SENTENCE,
-                    "source_url": rendered_url,
+                    "values": {"finding": "The capital of Testland is Fixture City."},
+                    "evidence": [
+                        {"field": "finding", "quote": EVIDENCE_SENTENCE, "confidence": 0.9}
+                    ],
                 }
             ]
         },

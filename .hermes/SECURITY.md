@@ -173,8 +173,18 @@ will happen, where, and with what data.
   private/metadata redirect targets). Challenge detection on the research browser path marks the
   source Source Unavailable and never solves/bypasses; tabs are closed in `finally`.
   Prompt-injection envelope separation still wraps fetched text for extraction.
-- Phase 6: evidence cannot be "verified" by model assertion alone; injection in page content
-  doesn't alter extraction structure/instructions.
+- Phase 6: **Verified 2026-12-31/2027-01-01:** verification is deterministic evidence checking
+  (`meridian.verification.engine`), never LLM assertion/confidence — confidence below threshold
+  can only downgrade and a fabricated high-confidence quote is `Unverified` (unit-tested).
+  Extraction schema is generated per task and strictly validated (dynamic Pydantic model
+  `extra="forbid"`, field/type limits, reserved names rejected); fetched page text and generated
+  schema are wrapped in the single `<untrusted_content>` envelope for schema/extraction prompts,
+  so injected page instructions cannot alter system instructions or claim structure. Source URLs
+  are pinned to fetched pages and re-validated with URL policy (loopback/private/metadata
+  blocked unless fixture override); quotes must appear verbatim in fetched page text.
+  Unavailable/blocked sources are tracked as `Source Unavailable` without bypass; failures are
+  reported `Extraction Failed` never Verified. No secrets are placed in results/evidence/report
+  payloads (tests assert API key absence); report generation uses only verified/attributed data.
 - Phase 8: exports/logs contain no cookies/tokens; desktop actions approval-gated.
 - Phase 9: full security test pass + dependency/secret audit.
 

@@ -1,13 +1,13 @@
 # Meridian — Development Status
 
-Last updated: 2026-12-31 (Phase 5 completed)
+Last updated: 2027-01-01 (Phase 6 completed)
 
 ## Current phase
-- **Phase 6 — Extraction and Verification** → next. Last gate: Phase 5 **PASS WITH KNOWN
-  LIMITATIONS** (live NVIDIA NIM call **BLOCKED** — no `NVIDIA_API_KEY`; Reddit public JSON
-  returned HTTP 403 from this network and X live requires `X_BEARER_TOKEN` → honestly reported
-  Source Unavailable; independent reviewer subagent **UNAVAILABLE** — provider free usage limit,
-  substituted by documented implementer QA/security pass).
+- **Phase 7 — Voice** → next. Last gate: Phase 6 **PASS** (independent reviewer subagent
+  completed: 0 Blocking, 6 Should-fix + 5 nits — all addressed or documented; LLM-generated
+  task-specific extraction schema, deterministic six-state verification engine, Results +
+  Evidence Viewer UI; full gate exit 0: pytest 245 passed / 3 skipped, Rust 43 passed, vitest 34
+  passed + build; live NVIDIA NIM **BLOCKED** — no `NVIDIA_API_KEY`).
 
 ## Phase log
 | Phase | Gate | Date | Report | Notes |
@@ -18,7 +18,7 @@ Last updated: 2026-12-31 (Phase 5 completed)
 | 3 — Python Intelligence Layer | PASS | 2026-12-30 | `docs/PHASE_3_REPORT.md` | Task API + SSE, NIM client, LangGraph 12-node pipeline + SQLite checkpoints/approvals; 118 pytest passed / 1 skipped (live NIM BLOCKED), 28 cargo, 11 vitest |
 | 4 — Browser Interaction | PASS | 2026-12-30 | `docs/PHASE_4_REPORT.md` | Engine actions + Python policy/approval gate, challenge detection/manual intervention, New Task/Live Browser/History UI, low-RAM Rust extraction/read-only asset blocking/bounded lifecycle; 176 pytest passed / 1 skipped (live NIM BLOCKED), 43 cargo, 26 vitest |
 | 5 — Multi-Website Research | PASS WITH KNOWN LIMITATIONS | 2026-12-31 | `docs/PHASE_5_REPORT.md` | Source adapters (general browser-rendered, GitHub REST, YouTube oEmbed+rendered, Reddit public JSON, X API v2) + shared normalized result model + `research` workflow node; 218 pytest passed / 3 skipped (live NIM BLOCKED + opt-in live research BLOCKED; real-Chromium research integration passed; live GitHub ok, Reddit 403/X no-token Source Unavailable), 43 cargo, 26 vitest |
-| 6 — Extraction & Verification | pending | — | — | |
+| 6 — Extraction & Verification | PASS | 2027-01-01 | `docs/PHASE_6_REPORT.md` | LLM-generated task-specific schema (Pydantic + JSON Schema), structured records/claims with full provenance, deterministic six-state verification engine, Results + Evidence Viewer UI, `/results` + `/evidence` APIs, report from verified/attributed data only; 245 pytest passed / 3 skipped (live NIM + opt-in live research BLOCKED), 43 cargo, 34 vitest; independent reviewer 0 Blocking + 6 Should-fix all fixed |
 | 7 — Voice | pending | — | — | |
 | 8 — Desktop Automation & Exports | pending | — | — | |
 | 9 — End-to-End Testing & Hardening | pending | — | — | |
@@ -79,6 +79,22 @@ Last updated: 2026-12-31 (Phase 5 completed)
   sessions and skipping busy ones, LRU page eviction after successful target creation,
   background idle reaper sparing visible/busy sessions, backend one-shot recovery from evicted
   page/session including `new_page` session expiry and challenge re-check expiry).
+- D20: Phase 6 extraction & verification: dedicated NIM `schema` purpose generates a
+  task-specific `TaskSchemaOut` (1–12 fields, strict types, reserved + Pydantic-reserved names
+  rejected) persisted in `tasks.output_schema_json` and materialised as dynamic Pydantic model
+  (`extra="forbid"`) + JSON Schema; extraction returns `records[{values, evidence[{field,
+  quote, confidence}]}]` validated against it (missing required fields retain present values for
+  missing-field detection), source URL pinned to fetched page, honest `Extraction Failed`
+  placeholders. Deterministic `verify_extraction()` (no LLM/network) checks URL policy,
+  availability, schema membership, meaningful verbatim quote in fetched page text, value
+  quality incl. calendar-valid ISO dates, freshness (future timestamps rejected), confidence
+  (downgrade-only), duplicate signatures, cross-source corroboration and conflicts (same-source
+  disagreements labelled `same_source`), missing required fields, extraction quality; emits
+  exactly Verified / Partially Verified / Conflicting Evidence / Unverified / Source
+  Unavailable / Extraction Failed. LLM assertion/confidence alone can never yield Verified.
+  Unique (non-duplicate) claims counted consistently across summary, report and results.
+  `/results` + `/evidence` APIs; Results and Evidence Viewer UI. Config
+  `VERIFICATION_MAX_AGE_DAYS` / `VERIFICATION_MIN_CONFIDENCE`.
 - D19: Phase 5 multi-website research: `meridian.research` package with shared
   `ResearchResult`/`Evidence` model (required fields source/url/title/snippet/content/
   retrieved_at/adapter/evidence; `ok`/`source_unavailable`/`failed` honesty states), adapters
@@ -101,6 +117,7 @@ Last updated: 2026-12-31 (Phase 5 completed)
 | 3 | 118 passed, 1 skipped (live NIM BLOCKED; 2 real Chrome) | 28 passed | 11 passed | `test_all.ps1` 7/7 (exit 0), frontend build | PASS |
 | 4 | 176 passed, 1 skipped (live NIM BLOCKED; real Chrome integration + engine integration) | 43 passed | 26 passed | `test_all.ps1` 7/7 (exit 0), frontend build | PASS |
 | 5 | 218 passed, 3 skipped (live NIM BLOCKED; opt-in live research BLOCKED ×2; real-Chromium research integration passed; 41 focused research tests passed when run directly; opt-in live smoke 2 passed with real network) | 43 passed | 26 passed | `test_all.ps1` 7/7 (exit 0), frontend build | PASS WITH KNOWN LIMITATIONS |
+| 6 | 245 passed, 3 skipped (live NIM BLOCKED; opt-in live research BLOCKED ×2; 42 focused Phase 6/engine/schema tests; real-Chromium integration passed) | 43 passed | 34 passed | `test_all.ps1` 7/7 (exit 0), frontend build | PASS |
 
 ## Environment
 - Python 3.11.9 (system), Node 26.13.0 / npm 11.20.0 (`cmd /c npm`), Git 2.56.0.
@@ -124,6 +141,13 @@ Last updated: 2026-12-31 (Phase 5 completed)
   QA/security review pass by implementer found/fixed 2 Medium + 3 Low issues (browser redirect
   URL-policy re-check, over-broad GitHub subpage routing, empty-page status/http_status, dead
   code, duplicate final URLs); see `docs/PHASE_5_REPORT.md` §11.
+  Phase 6 independent reviewer subagent **COMPLETED**: 0 Blocking, 6 Should-fix, 5 Nits — all
+  6 Should-fix fixed with tests (Pydantic-reserved schema field names rejected, same-source
+  disagreement distinguished from cross-source conflict, duplicate/conflict API payload aligned
+  with UI, missing required field retains present values + missing-field check, EvidencePage
+  guards legacy claims, synthetic unavailable claim runs URL validation); nits addressed (unique
+  claim counts consistent, future timestamps rejected, calendar-valid ISO dates, report/origin
+  notes); see `docs/PHASE_6_REPORT.md` §11.
 - **PHASE 5 LIVE PLATFORMS:** real GitHub repo/search succeeded (HTTP 200, evidence captured);
   Reddit public JSON returned HTTP 403 from this network → Source Unavailable (no bypass); X
   live not tested (no `X_BEARER_TOKEN`) → no-token Source Unavailable path tested offline;
@@ -140,6 +164,12 @@ Last updated: 2026-12-31 (Phase 5 completed)
   boundary; extensionless/unusual asset URLs may load and substring patterns may over-block);
   visible/headful sessions are never auto-reaped (closed by task cleanup/shutdown); engine
   lifecycle limits are configurable via `MERIDIAN_ENGINE_*` env vars.
-- **NEXT:** Phase 6 — Extraction and Verification (LLM-generated task-specific extraction schema,
-  claim/evidence fields, deterministic verification states, Results/Evidence Viewer UI, report
-  from verified/attributed data only).
+- **PHASE 6 LIMITS:** live NIM schema/extraction quality NOT TESTED live (no `NVIDIA_API_KEY`;
+  stub transport only); verification requires verbatim quote containment (12+ normalised chars),
+  so paraphrased evidence is Unverified by design; conflict grouping normalises entity
+  case/whitespace only; verification thresholds env-only (no UI control); task with zero Verified
+  claims is marked `failed` (conflict-only research is not promoted as verified).
+- **NEXT:** Phase 7 — Voice (Telegram TinyASR primary EN/TE candidate vs Moonshine/faster-whisper
+  Tenglish evaluation, push-to-talk + live WebSocket sessions, English/Telugu/Tenglish TTS,
+  interruption/mute/stop/cancel, no raw audio stored by default, same task API/approvals, real
+  90-utterance audio tests).

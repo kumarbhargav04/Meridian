@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { Icon } from './components/Icons';
 import { PlannedPage } from './components/PlannedPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { EvidencePage } from './pages/EvidencePage';
 import { HealthPage } from './pages/HealthPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { LiveBrowserPage } from './pages/LiveBrowserPage';
 import { NewTaskPage } from './pages/NewTaskPage';
+import { ResultsPage } from './pages/ResultsPage';
 import { SettingsPage } from './pages/SettingsPage';
 
 export interface Section {
@@ -37,28 +39,6 @@ const plannedContent: Record<
   string,
   { title: string; phase: string; summary: string; deliverables: string[] }
 > = {
-  results: {
-    title: 'Research Results',
-    phase: 'Phase 6',
-    summary:
-      'Structured, task-specific results with verification badges will appear once extraction and the evidence engine are implemented in Phase 6.',
-    deliverables: [
-      'Dynamic columns generated for the requested task',
-      'Verification status per claim: Verified, Partially Verified, Conflicting Evidence, Unverified, Source Unavailable, Extraction Failed',
-      'Export actions (Excel, CSV, JSON, document) from Phase 8',
-    ],
-  },
-  evidence: {
-    title: 'Evidence Viewer',
-    phase: 'Phase 6',
-    summary:
-      'Every important claim will link to its source URL, supporting text, retrieval timestamp, extraction method and verification checks.',
-    deliverables: [
-      'Claim-to-evidence association view',
-      'Cross-source comparison and contradiction details',
-      'Freshness, availability and extraction quality checks',
-    ],
-  },
   voice: {
     title: 'Voice Assistant',
     phase: 'Phase 7',
@@ -95,6 +75,8 @@ export function App() {
     if (active === 'dashboard') return <DashboardPage onNavigate={navigate} />;
     if (active === 'new-task') return <NewTaskPage onNavigate={navigate} />;
     if (active === 'live-browser') return <LiveBrowserPage onNavigate={navigate} />;
+    if (active === 'results') return <ResultsPage onNavigate={navigate} />;
+    if (active === 'evidence') return <EvidencePage onNavigate={navigate} />;
     if (active === 'history') return <HistoryPage onNavigate={navigate} />;
     if (active === 'health') return <HealthPage />;
     if (active === 'settings') return <SettingsPage />;
@@ -150,7 +132,7 @@ export function App() {
         </nav>
 
         <div className="sidebar-footer">
-          <div className="footer-badge">Phase 4 · Browser Interaction</div>
+          <div className="footer-badge">Phase 6 · Extraction &amp; Verification</div>
           <div className="footer-note">Local-only · v0.1.0</div>
         </div>
       </aside>

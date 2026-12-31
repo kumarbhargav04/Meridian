@@ -212,6 +212,63 @@ async def get_task_pages(task_id: str, request: Request) -> Any:
     return {"pages": repo.list_visited_pages(factory, task_id)}
 
 
+@router.get("/tasks/{task_id}/results")
+async def get_task_results(task_id: str, request: Request) -> Any:
+    """Structured results (task-specific schema, records, verification summary, report)."""
+    factory = request.app.state.session_factory
+    task = repo.get_task(factory, task_id)
+    if task is None:
+        return _error(404, "task_not_found", f"task '{task_id}' was not found")
+    result = task.result_json or {}
+    summary = result.get("verification_summary") or {
+        "claims": {},
+        "records": {},
+        "total_claims": 0,
+        "total_records": 0,
+        "duplicates": 0,
+        "conflicts": 0,
+        "unavailable_sources": 0,
+        "extraction_failures": 0,
+    }
+    return {
+        "task_id": task_id,
+        "status": task.status,
+        "question": result.get("question"),
+        "generated_at": result.get("generated_at"),
+        "schema": task.output_schema_json or result.get("schema"),
+        "records": result.get("records") or [],
+        "verification_summary": summary,
+        "report_markdown": result.get("report_markdown"),
+        "verified_count": int(result.get("verified_count") or 0),
+        "unverified_count": int(result.get("unverified_count") or 0),
+        "error": task.error,
+    }
+
+
+@router.get("/tasks/{task_id}/evidence")
+async def get_task_evidence(task_id: str, request: Request) -> Any:
+    """Claims with extracted value, evidence quote, URL, timestamp, method and checks."""
+    factory = request.app.state.session_factory
+    task = repo.get_task(factory, task_id)
+    if task is None:
+        return _error(404, "task_not_found", f"task '{task_id}' was not found")
+    result = task.result_json or {}
+    return {
+        "task_id": task_id,
+        "status": task.status,
+        "claims": result.get("claims") or [],
+        "records": result.get("records") or [],
+        "sources": result.get("sources") or [],
+        "pages": repo.list_visited_pages(factory, task_id),
+        "unavailable_sources": result.get("unavailable_sources") or [],
+        "duplicates": result.get("duplicates") or [],
+        "conflicts": result.get("conflicts") or [],
+        "research_results": result.get("research_results") or [],
+        "verification_summary": result.get("verification_summary") or {},
+        "report_markdown": result.get("report_markdown"),
+    }
+
+
 @router.get("/tasks/{task_id}/llm-calls")
 async def get_task_llm_calls(task_id: str, request: Request) -> Any:
     factory = request.app.state.session_factory

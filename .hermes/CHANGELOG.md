@@ -2,6 +2,51 @@
 
 All notable changes per phase. Dates are UTC+5:30 local session dates.
 
+## [Phase 6] — 2027-01-01 — Extraction and Verification
+### Added
+- `backend/meridian/extraction/` package: strict generated-schema models (`TaskSchemaOut`,
+  `FieldSpec`, `ExtractionOut`, typed values, reserved + Pydantic-reserved names rejected),
+  dynamic Pydantic model + JSON Schema materialisation (`schema.py`), extraction output pipeline
+  building records/claims with value, source URL, quote/evidence, retrieved_at, extraction
+  method, confidence/uncertainty (`pipeline.py`), missing required fields retained for
+  verification checks.
+- `backend/meridian/verification/engine.py`: deterministic LLM-free verification engine with
+  URL validation, source availability, evidence-to-claim association, verbatim quote
+  containment, schema/value quality (calendar-valid dates), freshness (future rejected),
+  downgrade-only confidence, duplicate signatures, cross-source corroboration/conflicts
+  (`cross_source` vs `same_source`), missing-field detection, extraction quality; exactly six
+  states Verified / Partially Verified / Conflicting Evidence / Unverified / Source Unavailable
+  / Extraction Failed.
+- Workflow schema generation (`purpose="schema"`) + extraction against generated schema,
+  `schema.generated`/`schema.failed`/`extraction.failed`/`claims.extracted`/`claims.verified`
+  events, six-state verification summary, report from verified/attributed data only, persisted
+  `output_schema_json` (reset on retry).
+- APIs `GET /api/tasks/{id}/results` and `GET /api/tasks/{id}/evidence`; settings
+  `VERIFICATION_MAX_AGE_DAYS` / `VERIFICATION_MIN_CONFIDENCE`.
+- Frontend Results page (summary badges, schema table + JSON Schema toggle, dynamic-column
+  records table, report + Markdown download) and Evidence Viewer (filters/search, claim cards
+  with provenance and expandable checks, conflicts, duplicates, sources, unavailable sources,
+  visited pages); `VerificationBits` shared helpers.
+- Tests: `test_verification_engine.py` (19), `test_extraction_verification.py` (6), updated
+  prompts/schemas + workflow/API/research tests; `ResultsPage.test.tsx` (4),
+  `EvidencePage.test.tsx` (3), updated App shell tests.
+### Fixed
+- Review fixes: Pydantic-reserved field names rejected at schema validation; same-source
+  disagreement no longer labelled cross-source; duplicate payload includes `id`/`entity` and
+  conflicts include `detail`; missing required field retains present values (missing-field
+  check reachable in workflow); EvidencePage guards legacy claims; synthetic unavailable claim
+  validates URL; unique-claim verified counts consistent across summary/report/results; future
+  retrieval timestamps fail freshness; ISO dates calendar-validated.
+### Docs
+- `docs/PHASE_6_REPORT.md`, `docs/PHASE_PLAN.md` Phase 6 checkboxes, `README.md`,
+  `.env.example`; `.hermes/ARCHITECTURE.md` §17, `SECURITY.md`, `TEST_PLAN.md` §10,
+  `DEVELOPMENT_STATUS.md`, `CHANGELOG.md`, `Handoff.md`.
+### Known limitations / blocked
+- Reviewer subagent completed (0 Blocking, 6 Should-fix, 5 Nits; all addressed); live NIM
+  schema/extraction BLOCKED (no `NVIDIA_API_KEY`, stub-tested); verification requires verbatim
+  quote (12+ normalised chars); thresholds env-only; `.hermes/Prompt.md` still truncated at
+  line 932.
+
 ## [Phase 5] — 2026-12-31 — Multi-Website Research
 ### Added
 - `backend/meridian/research/` package: shared normalized `ResearchResult`/`Evidence` model

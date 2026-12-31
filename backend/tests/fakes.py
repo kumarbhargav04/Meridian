@@ -24,6 +24,7 @@ _PURPOSE_MARKERS = (
     ("planning node", "plan"),
     ("risk assessment node", "risk"),
     ("website selection node", "sites"),
+    ("schema generation node", "schema"),
     ("extraction node", "extract"),
     ("recovery node", "recovery"),
 )
@@ -117,8 +118,22 @@ class NimStub:
                     {"url": "https://fixture.example/page-1", "reason": "Primary source page one"},
                 ]
             }
+        if purpose == "schema":
+            return {
+                "name": "fixture_finding",
+                "description": "A factual finding extracted from a fixture page",
+                "identifier_field": "finding",
+                "fields": [
+                    {
+                        "name": "finding",
+                        "description": "A factual statement found on the page",
+                        "type": "string",
+                        "required": True,
+                    }
+                ],
+            }
         if purpose == "extract":
-            return {"claims": []}
+            return {"records": []}
         if purpose == "recovery":
             return {"next_url": None, "reason": "No further page available in the stub"}
         return {"unexpected": True}

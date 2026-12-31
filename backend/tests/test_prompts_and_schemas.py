@@ -10,12 +10,14 @@ from pydantic import ValidationError
 from meridian.ai import prompts
 from meridian.ai.schemas import (
     ExtractionOut,
+    FieldSpec,
     IntentOut,
     PlanOut,
     RecoveryOut,
     RiskOut,
     SiteChoice,
     SiteSelectionOut,
+    TaskSchemaOut,
     validate_public_url,
     validate_syntax_url,
 )
@@ -31,7 +33,8 @@ ALL_BUILDERS = [
     ("plan", lambda: prompts.plan_messages("Q?", ["q1"])),
     ("risk", lambda: prompts.risk_messages("Q?", ["step 1"])),
     ("sites", lambda: prompts.site_messages("Q?", ["q1"], 3)),
-    ("extract", lambda: prompts.extract_messages("Q?", "https://example.com/a", "Title", INJECTION)),
+    ("schema", lambda: prompts.schema_messages("Find facts", "Q?", ["q1"])),
+    ("extract", lambda: prompts.extract_messages("Q?", "https://example.com/a", "Title", INJECTION, "{}")),
     ("recovery", lambda: prompts.recovery_messages("Q?", ["https://example.com/a"], 0)),
 ]
 
@@ -176,12 +179,100 @@ def test_schemas_accept_valid_payloads() -> None:
         {"sites": [{"url": "https://example.com", "reason": "primary"}]}
     )
     assert len(sites.sites) == 1
+    schema = TaskSchemaOut.model_validate(
+        {
+            "name": "sky_finding",
+            "description": "A factual statement about the sky",
+            "fields": [
+                {
+                    "name": "statement",
+                    "description": "The statement found on the page",
+                    "type": "string",
+                    "required": True,
+                }
+            ],
+        }
+    )
+    assert schema.identifier_field == "statement"  # defaults to first required field
     extraction = ExtractionOut.model_validate(
         {
-            "claims": [
-                {"claim": "The sky is blue.", "quote": "the sky is blue", "source_url": "https://example.com"}
+            "records": [
+                {
+                    "values": {"statement": "The sky is blue."},
+                    "evidence": [
+                        {"field": "statement", "quote": "the sky is blue", "confidence": 0.9}
+                    ],
+                }
             ]
         }
     )
-    assert extraction.claims[0].quote == "the sky is blue"
-    assert json.loads(extraction.model_dump_json())["claims"][0]["claim"] == "The sky is blue."
+    assert extraction.records[0].evidence[0].quote == "the sky is blue"
+    assert json.loads(extraction.model_dump_json())["records"][0]["values"]["statement"] == "The sky is blue."
+
+
+def test_task_schema_validation_rules() -> None:
+    base = {
+        "name": "city_fact",
+        "description": "Facts about a city",
+        "identifier_field": "city",
+        "fields": [
+            {"name": "city", "description": "City name", "type": "string", "required": True},
+            {"name": "population", "description": "Resident count", "type": "integer", "required": False},
+        ],
+    }
+    ok = TaskSchemaOut.model_validate(base)
+    assert ok.field_names == ["city", "population"]
+    # unknown schema type rejected
+    with pytest.raises(ValidationError):
+        TaskSchemaOut.model_validate(
+            {**base, "fields": [{**base["fields"][0], "type": "object"}]}
+        )
+    # duplicate field names rejected
+    with pytest.raises(ValidationError):
+        TaskSchemaOut.model_validate({**base, "fields": [base["fields"][0], base["fields"][0]]})
+    # reserved metadata field names rejected
+    with pytest.raises(ValidationError):
+        TaskSchemaOut.model_validate(
+            {
+                **base,
+                "identifier_field": "source_url",
+                "fields": [
+                    {"name": "source_url", "description": "Reserved name", "type": "string", "required": True}
+                ],
+            }
+        )
+    # no required field rejected
+    with pytest.raises(ValidationError):
+        TaskSchemaOut.model_validate(
+            {**base, "identifier_field": "city", "fields": [{**base["fields"][0], "required": False}]}
+        )
+    # identifier must exist in fields
+    with pytest.raises(ValidationError):
+        TaskSchemaOut.model_validate({**base, "identifier_field": "missing"})
+    # confidence must be in [0, 1]
+    with pytest.raises(ValidationError):
+        ExtractionOut.model_validate(
+            {
+                "records": [
+                    {
+                        "values": {"statement": "x"},
+                        "evidence": [{"field": "statement", "quote": "q", "confidence": 1.5}],
+                    }
+                ]
+            }
+        )
+    with pytest.raises(ValidationError):
+        FieldSpec(name="Bad Name", description="desc", type="string", required=True)
+    # Pydantic-reserved names (model_* prefix and BaseModel methods/config) are rejected so the
+    # dynamic record model can always be materialised and data is never silently consumed.
+    for reserved in ("model_config", "model_dump", "model_fields", "schema", "json", "dict"):
+        with pytest.raises(ValidationError):
+            TaskSchemaOut.model_validate(
+                {
+                    **base,
+                    "identifier_field": reserved,
+                    "fields": [
+                        {"name": reserved, "description": "Reserved name", "type": "string", "required": True}
+                    ],
+                }
+            )

@@ -28,8 +28,15 @@ class ResearchState(TypedDict, total=False):
     round_fetched: int
     extracted_urls: list[str]
     extraction_errors: list[str]
+    output_schema: dict[str, Any] | None  # LLM-generated task extraction schema payload
     claims: list[dict[str, Any]]
+    records: list[dict[str, Any]]
     verifications: list[dict[str, Any]]
+    result_records: list[dict[str, Any]]
+    verification_summary: dict[str, Any]
+    unavailable_sources: list[dict[str, Any]]
+    duplicates: list[dict[str, Any]]
+    conflicts: list[dict[str, Any]]
     recovery_attempts: int
     # outcome
     status: str
