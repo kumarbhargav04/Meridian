@@ -44,6 +44,19 @@ export interface BrowserSettings {
   stealth_compatibility_mode: boolean;
 }
 
+export interface ResearchAdapterInfo {
+  name: string;
+  source: string;
+  method: string;
+  access_constraints: string;
+  requires_token: boolean;
+}
+
+export interface VerificationSettings {
+  max_age_days: number;
+  min_confidence: number;
+}
+
 export interface SettingsResponse {
   browser: BrowserSettings;
   ai: {
@@ -54,6 +67,13 @@ export interface SettingsResponse {
     fallback_models: string[];
     timeout_seconds: number;
   };
+  research?: {
+    adapters: ResearchAdapterInfo[];
+    github_configured: boolean;
+    x_configured: boolean;
+    http_timeout_seconds: number;
+  };
+  verification?: VerificationSettings;
   server: {
     environment: string;
     version: string;
@@ -405,6 +425,11 @@ export const api = {
     request<{ browser: BrowserSettings }>('/api/settings/browser', {
       method: 'PATCH',
       body: JSON.stringify({ stealth_compatibility_mode: stealthCompatibilityMode }),
+    }),
+  updateVerificationSettings: (payload: VerificationSettings) =>
+    request<{ verification: VerificationSettings }>('/api/settings/verification', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
     }),
 
   // Tasks

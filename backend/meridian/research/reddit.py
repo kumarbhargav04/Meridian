@@ -70,9 +70,12 @@ class RedditAdapter:
     requires_token = False
 
     def supports(self, url: str) -> bool:
-        if _host(url) not in _REDDIT_HOSTS:
+        parts = urlsplit(url)
+        if parts.scheme.lower() not in ("http", "https"):
             return False
-        path = urlsplit(url).path
+        if (parts.hostname or "").lower() not in _REDDIT_HOSTS:
+            return False
+        path = parts.path
         return bool(
             _POST_RE.match(path)
             or _SUBREDDIT_RE.match(path)
@@ -132,10 +135,9 @@ class RedditAdapter:
         ctx: ResearchContext,
         client: Any,
     ) -> Any:
-        clean_path = path.rstrip("/")
-        if clean_path.endswith(".json"):
-            clean_path = clean_path[:-5]
-        api_url = f"https://www.reddit.com{clean_path}.json?limit=20&raw_json=1"
+        sub = quote(match.group(1), safe="")
+        post_id = quote(match.group(2), safe="")
+        api_url = f"https://www.reddit.com/r/{sub}/comments/{post_id}.json?limit=20&raw_json=1"
         data = await get_json(
             client,
             api_url,

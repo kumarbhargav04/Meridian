@@ -17,7 +17,7 @@ from meridian.research.base import (
     ResearchContext,
     SourceFetchError,
     SourceUnavailableError,
-    safe_error_text,
+    map_browser_error,
 )
 from meridian.research.models import (
     MAX_SNIPPET_CHARS,
@@ -51,17 +51,7 @@ class GeneralWebAdapter:
         except SourceFetchError:
             raise
         except Exception as exc:  # noqa: BLE001 - engine errors are mapped honestly below
-            code = str(getattr(exc, "code", "fetch_error") or "fetch_error")
-            message = safe_error_text(exc)
-            if code == "invalid_url":
-                raise SourceUnavailableError(
-                    f"BLOCKED by URL policy: {message}", metadata={"code": code}
-                ) from exc
-            if code == "challenge":
-                raise SourceUnavailableError(
-                    f"access challenge detected: {message}", metadata={"code": code}
-                ) from exc
-            raise SourceFetchError(message, code=code) from exc
+            raise map_browser_error(exc) from exc
 
         if page.challenge_detected:
             kind = page.challenge_kind or "access_challenge"

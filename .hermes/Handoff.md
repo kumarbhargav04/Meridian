@@ -11,6 +11,43 @@ Notes, observations, and changes per session (formatted like `CHANGELOG.md`). Da
   - `Fix: handle empty model list`
   - `Feat: add task pause endpoint`
 
+## [2027-01-01] — Live NVIDIA NIM benchmark & default model update
+### Results (safe 20 RPM / `min_interval=3.0s`, 33 models available, 10 general LLMs tested)
+- **`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`**: `OK`, **1551 ms**, valid JSON, 99 tokens (fastest)
+- **`nvidia/nemotron-3-ultra-550b-a55b`**: `OK`, **1640 ms**, valid JSON, 106 tokens (flagship — **selected as default**)
+- **`z-ai/glm-5.3-flash`**: `OK`, **1716 ms**, valid JSON, 110 tokens (cross-family fallback)
+- `nvidia/nemotron-3.5-super-vl-120b-a12b`: `OK`, 1657 ms, invalid/empty JSON content
+- `nvidia/nemotron-3.5-lightning-30b-a3b` (previous default): `OK`, 2744 ms, invalid/empty JSON content
+- `qwen/qwen4-35b-a3b`, `google/gemma-3-12b-it`: `HTTP 404`
+- `nvidia/nemotron-3.5-bolt-e4b`, `minimaxai/minimax-m3.1-flash`, `moonshotai/kimi-k3.1-pro`: `TIMEOUT` (>30 s)
+- **`nvidia/nemotron-3.5-decision-8b`** @ `POST /v1/systemone`: `HTTP 200`, **579 ms**, structured decision JSON (**selected as `NVIDIA_DECISION_MODEL`**)
+- **`perplexity-ai/pplx-decider-v1.3`** @ `POST /v1/decisions`: `TIMEOUT` (>30 s)
+### Changed
+- Added `NVIDIA_DECISION_MODEL=nvidia/nemotron-3.5-decision-8b` and `NVIDIA_DECISION_ENDPOINT=/systemone` (`config.py`, `.env.example`, `/api/settings`).
+- Added `NimClient.decide(task_id, purpose, state, questions)` in `backend/meridian/ai/nim_client.py` targeting the dedicated non-chat endpoint with shared rate limiting, retry/backoff, and metadata logging (never sent to `/v1/chat/completions`).
+- Updated default `NVIDIA_MODEL` from `nvidia/nemotron-3.5-lightning-30b-a3b` to `nvidia/nemotron-3-ultra-550b-a55b` in `backend/meridian/core/config.py`, `.env.example`, and test assertions (`test_health.py`, `test_nim_client.py`, `test_settings_api.py`, `test_tasks_api.py`, `frontend/src/test/fixtures.ts`).
+- Kept `NVIDIA_MODEL_FALLBACKS` empty by default (explicit-only fallback policy) and documented `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning,z-ai/glm-5.3-flash` as the recommended fallbacks in `.env.example`.
+
+## [2027-01-01] — Pre-Phase 7 hardening: Settings UI, verification fixes & Phase 5 audit
+### Added / Changed
+- **Verification engine (`backend/meridian/verification/engine.py`):**
+  - Improved `normalize_entity()` to collapse punctuation separators (`-`, `_`, `/`, `.`, `,`, `:`, `;`, brackets, `&`) and strip common trailing corporate suffixes (`inc`, `ltd`, `llc`, `corp`, `co`, `pvt`, `plc`, etc.) when a base name remains; grouped cross-source conflict checks by normalized entity key while keeping the display label.
+  - Enforced `validate_public_url()` on `url`-typed extracted values when `allow_private_urls` is `False` (syntax-only in fixture mode).
+- **Verification & adapter settings API + UI:**
+  - `backend/meridian/api/routes_settings.py`: added `GET /api/settings` `verification` block (`max_age_days`, `min_confidence`), `PATCH /api/settings/verification` (DB-persisted + audit-logged as `settings.verification.update`), and `effective_verification_settings()` helper.
+  - `backend/meridian/agents/graph.py`: wired `effective_verification_settings()` into the `verification` node so UI-saved thresholds apply at runtime.
+  - `frontend/src/api/client.ts`, `frontend/src/test/fixtures.ts`, `frontend/src/pages/SettingsPage.tsx`: added editable **Verification Thresholds** card and read-only **Research Adapters** status card (no secrets).
+- **Independent Phase 5 security audit fixes (0 Blocking, 6 Should-fix — all fixed):**
+  - `backend/meridian/research/base.py`: added `_validate_redirect_hop` `httpx` response event hook (SSRF protection on 3xx redirects), added `redact()` inside `safe_error_text()` / `http_error()` / `get_json()`, and shared `map_browser_error()`.
+  - `backend/meridian/core/redaction.py`: added raw GitHub token patterns (`gh[pousr]_`, `github_pat_`).
+  - `backend/meridian/research/reddit.py`: enforced `http`/`https` scheme in `supports()`, and built `_post()` URL strictly from `quote(sub)` + `quote(post_id)` (prevents path traversal).
+  - `backend/meridian/research/youtube.py` & `general.py`: shared `map_browser_error()` so engine `invalid_url`/`challenge` errors map consistently to `SourceUnavailableError`.
+  - `backend/meridian/research/github.py` & `x_adapter.py`: enforced `http`/`https` scheme in `supports()`; rejected `.`/`..` in GitHub `owner`/`repo`.
+  - `backend/meridian/research/registry.py`: fixed empty adapter list (`adapters is not None`) and guarded malformed URLs shorter than 8 chars before constructing `ResearchResult`.
+### Verification
+- `python -m py_compile` passed (`PY_COMPILE_OK`) on all 11 modified Python files.
+- **Not run on this machine (environment missing deps):** `pytest` (not installed in global Python 3.13) and `vitest`/`vite build` (`frontend/node_modules` not installed). Live NVIDIA NIM benchmark awaiting user's `NVIDIA_API_KEY`.
+
 ## [2027-01-01] — Phase 6 complete: Extraction and Verification
 ### Added / Changed
 - New `backend/meridian/extraction/`: `TaskSchemaOut`/`FieldSpec` validation (1–12 snake_case

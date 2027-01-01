@@ -13,7 +13,7 @@ def test_settings_defaults_stealth_off_and_key_never_returned(client: TestClient
     body = response.json()
     assert body["browser"] == {"default_engine": "chromium", "stealth_compatibility_mode": False}
     assert body["ai"]["configured"] is False
-    assert body["ai"]["model"] == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert body["ai"]["model"] == "nvidia/nemotron-3-ultra-550b-a55b"
     assert "api_key" not in body["ai"]
     assert "nvapi-" not in response.text
 

@@ -73,6 +73,9 @@ class YouTubeAdapter:
     requires_token = False
 
     def supports(self, url: str) -> bool:
+        parts = urlsplit(url)
+        if parts.scheme.lower() not in ("http", "https"):
+            return False
         return extract_video_id(url) is not None
 
     async def fetch(self, url: str, ctx: ResearchContext) -> Any:
@@ -112,6 +115,20 @@ class YouTubeAdapter:
             raise SourceFetchError(
                 str(exc),
                 code=exc.code,
+                metadata={"video_id": video_id, "title": title, "author": author},
+            ) from exc
+        except Exception as exc:  # noqa: BLE001 - map engine errors consistently
+            from meridian.research.base import map_browser_error
+
+            mapped = map_browser_error(exc)
+            if isinstance(mapped, SourceUnavailableError):
+                raise SourceUnavailableError(
+                    str(mapped),
+                    metadata={**mapped.metadata, "video_id": video_id, "title": title, "author": author},
+                ) from exc
+            raise SourceFetchError(
+                str(mapped),
+                code=getattr(mapped, "code", "fetch_error"),
                 metadata={"video_id": video_id, "title": title, "author": author},
             ) from exc
 

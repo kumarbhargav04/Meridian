@@ -58,7 +58,11 @@ class Settings(BaseSettings):
     # --- NVIDIA NIM ---
     nvidia_api_key: SecretStr | None = None
     nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
-    nvidia_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    nvidia_model: str = "nvidia/nemotron-3-ultra-550b-a55b"
+    # Dedicated non-chat structured decision model (e.g. /v1/systemone for Nemotron Decision,
+    # /v1/decisions for Perplexity Decider). Called via NimClient.decide(), never chat completions.
+    nvidia_decision_model: str = "nvidia/nemotron-3.5-decision-8b"
+    nvidia_decision_endpoint: str = "/systemone"
     nvidia_model_fallbacks: str = ""
     nvidia_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
     nvidia_max_attempts: int = Field(default=3, ge=1, le=6)

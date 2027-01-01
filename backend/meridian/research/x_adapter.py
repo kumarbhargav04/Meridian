@@ -54,7 +54,10 @@ class XAdapter:
     requires_token = True
 
     def supports(self, url: str) -> bool:
-        return (urlsplit(url).hostname or "").lower() in _X_HOSTS
+        parts = urlsplit(url)
+        if parts.scheme.lower() not in ("http", "https"):
+            return False
+        return (parts.hostname or "").lower() in _X_HOSTS
 
     async def fetch(self, url: str, ctx: ResearchContext) -> Any:
         token = (

@@ -105,12 +105,32 @@ class SourceAdapter(Protocol):
 
 
 def safe_error_text(exc: BaseException) -> str:
-    """Short, redacted-ish description of an adapter/engine failure."""
+    """Short, redacted description of an adapter/engine failure."""
+
+    from meridian.core.redaction import redact
 
     code = getattr(exc, "code", None)
     message = str(exc)
     text = f"{code}: {message}" if code else f"{exc.__class__.__name__}: {message}"
-    return " ".join(text.split())[:400]
+    return redact(" ".join(text.split()))[:400]
+
+
+def map_browser_error(exc: BaseException) -> Exception:
+    """Map a browser/engine exception consistently across adapters."""
+
+    if isinstance(exc, (SourceUnavailableError, SourceFetchError)):
+        return exc
+    code = str(getattr(exc, "code", "fetch_error") or "fetch_error")
+    message = safe_error_text(exc)
+    if code == "invalid_url":
+        return SourceUnavailableError(
+            f"BLOCKED by URL policy: {message}", metadata={"code": code}
+        )
+    if code == "challenge":
+        return SourceUnavailableError(
+            f"access challenge detected: {message}", metadata={"code": code}
+        )
+    return SourceFetchError(message, code=code)
 
 
 def http_error(
@@ -123,7 +143,9 @@ def http_error(
 ) -> Exception:
     """Map an HTTP status to the right honest outcome (unavailable vs failed)."""
 
-    snippet = " ".join(str(body or "").split())[:140]
+    from meridian.core.redaction import redact
+
+    snippet = redact(" ".join(str(body or "").split()))[:140]
     if status in UNAVAILABLE_STATUSES:
         parts = [f"{source} returned HTTP {status} (source unavailable/gated)"]
         if hint:
@@ -195,13 +217,34 @@ async def get_json(
     try:
         return json.loads(text)
     except json.JSONDecodeError as exc:
+        from meridian.core.redaction import redact
+
         if non_json_is_unavailable:
             raise SourceUnavailableError(
                 f"{source} returned a non-JSON response (likely blocked or gated)",
                 metadata={"http_status": status},
             ) from exc
         raise SourceFetchError(
-            f"{source} returned invalid JSON: {text[:120]}", code="invalid_response"
+            f"{source} returned invalid JSON: {redact(text)[:120]}", code="invalid_response"
+        ) from exc
+
+
+async def _validate_redirect_hop(response: httpx.Response) -> None:
+    """Block 3xx redirects pointing to non-public/private/loopback/metadata targets."""
+    if not response.is_redirect:
+        return
+    location = response.headers.get("location")
+    if not location:
+        return
+    target = str(response.request.url.join(location))
+    from meridian.ai.schemas import validate_public_url
+
+    try:
+        validate_public_url(target)
+    except ValueError as exc:
+        raise SourceUnavailableError(
+            f"BLOCKED redirect target by URL policy: {exc}",
+            metadata={"code": "invalid_url", "http_status": response.status_code},
         ) from exc
 
 
@@ -210,6 +253,7 @@ def make_client(ctx: ResearchContext) -> httpx.AsyncClient:
         timeout=float(ctx.settings.research_http_timeout_seconds),
         transport=ctx.http_transport,
         follow_redirects=True,
+        event_hooks={"response": [_validate_redirect_hop]},
         headers={"User-Agent": USER_AGENT},
     )
 

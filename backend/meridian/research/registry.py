@@ -45,7 +45,9 @@ class AdapterRegistry:
         adapters: list[SourceAdapter] | None = None,
         fallback: SourceAdapter | None = None,
     ) -> None:
-        self.adapters: list[SourceAdapter] = list(adapters or default_adapters())
+        self.adapters: list[SourceAdapter] = (
+            list(adapters) if adapters is not None else default_adapters()
+        )
         self.fallback: SourceAdapter = fallback or GeneralWebAdapter()
 
     def adapter_for(self, url: str) -> SourceAdapter:
@@ -73,6 +75,16 @@ class AdapterRegistry:
     async def research(self, url: str, ctx: ResearchContext) -> ResearchResult:
         adapter = self.adapter_for(url)
         retrieved_at = ctx.now_iso()
+        # ResearchResult enforces min_length=8 on url; guard short/malformed strings.
+        safe_url = url if len(url) >= 8 else f"invalid://{url}"
+        if len(url) < 8:
+            return failed_result(
+                adapter=adapter.name,
+                source=adapter.source,
+                url=safe_url,
+                retrieved_at=retrieved_at,
+                error="invalid_url: URL is too short or malformed",
+            )
         try:
             result = await adapter.fetch(url, ctx)
             if not isinstance(result, ResearchResult):
@@ -91,7 +103,7 @@ class AdapterRegistry:
             return unavailable_result(
                 adapter=adapter.name,
                 source=adapter.source,
-                url=url,
+                url=safe_url,
                 retrieved_at=retrieved_at,
                 reason=str(exc),
                 metadata=exc.metadata,
@@ -105,7 +117,7 @@ class AdapterRegistry:
             return failed_result(
                 adapter=adapter.name,
                 source=adapter.source,
-                url=url,
+                url=safe_url,
                 retrieved_at=retrieved_at,
                 error=f"{exc.code}: {exc}",
                 metadata=exc.metadata,
@@ -119,7 +131,7 @@ class AdapterRegistry:
             return failed_result(
                 adapter=adapter.name,
                 source=adapter.source,
-                url=url,
+                url=safe_url,
                 retrieved_at=retrieved_at,
                 error=safe_error_text(exc),
             )

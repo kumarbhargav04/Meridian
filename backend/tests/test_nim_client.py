@@ -178,7 +178,7 @@ async def test_success_returns_content_and_metadata_and_sends_bearer_key() -> No
     result = await client.complete("task-9", "intent", MESSAGES, temperature=0.2, max_tokens=100)
     assert result.content == VALID
     assert result.model == "served-model"
-    assert result.requested_model == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert result.requested_model == "nvidia/nemotron-3-ultra-550b-a55b"
     assert result.attempts == 1
     assert result.fallback_used is False
     assert result.usage == {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8}
@@ -186,7 +186,7 @@ async def test_success_returns_content_and_metadata_and_sends_bearer_key() -> No
     assert str(request.url) == "https://integrate.api.nvidia.com/v1/chat/completions"
     assert request.headers["authorization"] == f"Bearer {TEST_API_KEY}"
     body = json.loads(request.content)
-    assert body["model"] == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert body["model"] == "nvidia/nemotron-3-ultra-550b-a55b"
     assert body["messages"] == MESSAGES
     assert body["temperature"] == 0.2
     assert body["max_tokens"] == 100
@@ -367,7 +367,7 @@ async def test_404_without_configured_fallback_raises_model_not_found() -> None:
     assert exc.value.code == "model_not_found"
     assert rows[0]["attempts"] == 1
     assert rows[0]["fallback_used"] is False
-    assert client.models == ["nvidia/nemotron-3.5-lightning-30b-a3b"]
+    assert client.models == ["nvidia/nemotron-3-ultra-550b-a55b"]
 
 
 async def test_explicit_fallback_model_is_used_after_primary_failure() -> None:

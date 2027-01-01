@@ -8,11 +8,21 @@ export function SettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [maxAgeDays, setMaxAgeDays] = useState('30');
+  const [minConfidence, setMinConfidence] = useState('0.5');
+  const [savingVerify, setSavingVerify] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [verifySaved, setVerifySaved] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setSettings(await api.getSettings());
+      const data = await api.getSettings();
+      setSettings(data);
+      if (data.verification) {
+        setMaxAgeDays(String(data.verification.max_age_days));
+        setMinConfidence(String(data.verification.min_confidence));
+      }
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load settings');
@@ -37,6 +47,39 @@ export function SettingsPage() {
       setSaveError(err instanceof Error ? err.message : 'Could not save setting');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const saveVerification = async () => {
+    if (!settings || savingVerify) return;
+    const age = Number.parseInt(maxAgeDays, 10);
+    const conf = Number.parseFloat(minConfidence);
+    if (!Number.isFinite(age) || age < 1 || age > 3650) {
+      setVerifyError('Freshness window must be an integer between 1 and 3650 days.');
+      setVerifySaved(null);
+      return;
+    }
+    if (!Number.isFinite(conf) || conf < 0 || conf > 1) {
+      setVerifyError('Minimum confidence must be a number between 0.0 and 1.0.');
+      setVerifySaved(null);
+      return;
+    }
+    setSavingVerify(true);
+    setVerifyError(null);
+    setVerifySaved(null);
+    try {
+      const updated = await api.updateVerificationSettings({
+        max_age_days: age,
+        min_confidence: conf,
+      });
+      setSettings({ ...settings, verification: updated.verification });
+      setMaxAgeDays(String(updated.verification.max_age_days));
+      setMinConfidence(String(updated.verification.min_confidence));
+      setVerifySaved('Saved.');
+    } catch (err) {
+      setVerifyError(err instanceof Error ? err.message : 'Could not save verification settings');
+    } finally {
+      setSavingVerify(false);
     }
   };
 
@@ -158,6 +201,109 @@ export function SettingsPage() {
               sent to this interface or written to logs. Live model calls are enabled in Phase 3.
             </p>
           </article>
+
+          {settings.verification && (
+            <article className="card">
+              <h2>Verification Thresholds</h2>
+              <p className="muted">
+                Deterministic verification gates applied when evaluating extracted claims. Lowering
+                these never promotes a claim without verbatim evidence on a fetched page.
+              </p>
+              <div className="detail-list">
+                <div>
+                  <dt>
+                    <label htmlFor="verify-max-age">Freshness window (days)</label>
+                  </dt>
+                  <dd>
+                    <input
+                      id="verify-max-age"
+                      type="number"
+                      min={1}
+                      max={3650}
+                      step={1}
+                      value={maxAgeDays}
+                      onChange={(e) => setMaxAgeDays(e.target.value)}
+                      disabled={savingVerify}
+                    />
+                  </dd>
+                </div>
+                <div>
+                  <dt>
+                    <label htmlFor="verify-min-confidence">Minimum confidence (0–1)</label>
+                  </dt>
+                  <dd>
+                    <input
+                      id="verify-min-confidence"
+                      type="number"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={minConfidence}
+                      onChange={(e) => setMinConfidence(e.target.value)}
+                      disabled={savingVerify}
+                    />
+                  </dd>
+                </div>
+              </div>
+              <div className="setting-row setting-row-static">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void saveVerification()}
+                  disabled={savingVerify}
+                >
+                  {savingVerify ? 'Saving…' : 'Save thresholds'}
+                </button>
+                {verifySaved && <span className="muted">{verifySaved}</span>}
+              </div>
+              {verifyError && (
+                <div className="alert alert-error" role="alert">
+                  {verifyError}
+                </div>
+              )}
+            </article>
+          )}
+
+          {settings.research && (
+            <article className="card">
+              <h2>Research Adapters</h2>
+              <p className="muted">
+                Read-only adapter status (timeout {settings.research.http_timeout_seconds}s). Tokens
+                live only in the backend environment (.env) and are never exposed here.
+              </p>
+              <div className="detail-list">
+                {settings.research.adapters.map((adapter) => {
+                  const tokenConfigured =
+                    adapter.name === 'github'
+                      ? settings.research?.github_configured
+                      : adapter.name === 'x'
+                        ? settings.research?.x_configured
+                        : false;
+                  const statusTone =
+                    adapter.requires_token && !tokenConfigured ? 'warn' : 'ok';
+                  const statusLabel = adapter.requires_token
+                    ? tokenConfigured
+                      ? 'Token configured'
+                      : 'Token required'
+                    : tokenConfigured
+                      ? 'Ready (token set)'
+                      : 'Public / ready';
+                  return (
+                    <div key={adapter.name}>
+                      <dt>
+                        <span className="mono">{adapter.name}</span>
+                        <div className="muted small-note">{adapter.method}</div>
+                      </dt>
+                      <dd>
+                        <StatusPill tone={statusTone}>{statusLabel}</StatusPill>
+                        <div className="muted small-note">{adapter.access_constraints}</div>
+                      </dd>
+                    </div>
+                  );
+                })}
+              </div>
+            </article>
+          )}
 
           <article className="card">
             <h2>Server</h2>

@@ -37,6 +37,7 @@ from meridian.ai.schemas import (
     validate_syntax_url,
 )
 from meridian.browser.challenge import CHALLENGE_SNAPSHOT_SCRIPT, detect_challenge
+from meridian.api.routes_settings import effective_verification_settings
 from meridian.core.config import Settings
 from meridian.core.logging import get_logger, log_extra
 from meridian.core.redaction import redact
@@ -852,13 +853,15 @@ def build_graph(deps: ResearchDeps, checkpointer: Any):
     async def verification(state: ResearchState) -> dict[str, Any]:
         task_id = state["task_id"]
         schema = schema_from_payload(state.get("output_schema"))
+        with deps.session_factory() as session:
+            v_cfg = effective_verification_settings(session, deps.settings)
         outcome = verify_extraction(
             claims=list(state.get("claims") or []),
             records=list(state.get("records") or []),
             schema=schema,
             pages=list(state.get("visited") or []),
-            max_age_days=deps.settings.verification_max_age_days,
-            min_confidence=deps.settings.verification_min_confidence,
+            max_age_days=v_cfg["max_age_days"],
+            min_confidence=v_cfg["min_confidence"],
             allow_private_urls=deps.allow_private_urls,
         )
         results = outcome["claims"]

@@ -65,6 +65,8 @@ class GitHubAdapter:
 
     def supports(self, url: str) -> bool:
         parts = urlsplit(url)
+        if parts.scheme.lower() not in ("http", "https"):
+            return False
         host = self._host(url)
         segments = [s for s in parts.path.split("/") if s]
         if host == "api.github.com":
@@ -90,6 +92,8 @@ class GitHubAdapter:
     @staticmethod
     def _valid(owner: str, repo: str) -> bool:
         repo = repo.removesuffix(".git")
+        if owner in (".", "..") or repo in (".", ".."):
+            return False
         return bool(_OWNER_REPO_RE.match(owner) and _OWNER_REPO_RE.match(repo))
 
     def _headers(self, ctx: ResearchContext) -> dict[str, str]:

@@ -30,6 +30,8 @@ SENSITIVE_KEY_PARTS = (
 _VALUE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     # NVIDIA API keys
     (re.compile(r"nvapi-[A-Za-z0-9_\-]{6,}"), REDACTED),
+    # GitHub personal / fine-grained / app tokens
+    (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"), REDACTED),
     # Authorization bearer tokens
     (re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._\-]{6,}"), r"\1" + REDACTED),
     # key=value / key: value pairs for common secret names

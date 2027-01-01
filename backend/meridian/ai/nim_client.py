@@ -89,6 +89,18 @@ class NimClient:
                 seen.append(model)
         return seen
 
+    @property
+    def decision_model(self) -> str:
+        return (self._settings.nvidia_decision_model or "").strip()
+
+    @property
+    def decision_url(self) -> str:
+        base = self._settings.nvidia_base_url.rstrip("/")
+        path = (self._settings.nvidia_decision_endpoint or "/systemone").strip()
+        if not path.startswith("/"):
+            path = "/" + path
+        return f"{base}{path}"
+
     def _record(self, record: dict[str, Any]) -> None:
         if self._on_call is None:
             return
@@ -287,6 +299,131 @@ class NimClient:
                 raise LLMFormatError(
                     f"LLM returned invalid structured output for {purpose}: {second_error}"
                 ) from second_error
+
+    async def decide(
+        self,
+        task_id: str | None,
+        purpose: str,
+        state: str,
+        questions: dict[str, dict[str, Any]],
+        *,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        """Call the dedicated non-chat NVIDIA NIM structured decision endpoint.
+
+        Uses `{nvidia_base_url}{nvidia_decision_endpoint}` (e.g. `/v1/systemone` for
+        `nvidia/nemotron-3.5-decision-8b` or `/v1/decisions` for `perplexity-ai/pplx-decider-v1.3`).
+        """
+        started = time.perf_counter()
+        model = self.decision_model
+        if not self.configured or not model:
+            reason = (
+                "NVIDIA_API_KEY is not configured; live decision calls are unavailable"
+                if not self.configured
+                else "NVIDIA_DECISION_MODEL is empty; no decision model is configured"
+            )
+            self._record(
+                self._log_row(task_id, purpose, model, None, "error", "not_configured",
+                              started, 0, False, {})
+            )
+            raise LLMNotConfiguredError(reason)
+
+        api_key = self._settings.nvidia_api_key.get_secret_value().strip()  # type: ignore[union-attr]
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        payload: dict[str, Any] = {
+            "model": model,
+            "state": state,
+            "questions": questions,
+        }
+        url = self.decision_url
+        req_timeout = float(timeout if timeout is not None else self._settings.nvidia_timeout_seconds)
+        max_attempts = self._settings.nvidia_max_attempts
+
+        last_error: LLMError | None = None
+        total_attempts = 0
+        async with httpx.AsyncClient(timeout=req_timeout, transport=self._transport) as client:
+            for attempt in range(1, max_attempts + 1):
+                total_attempts += 1
+                await self._rate_limiter.acquire()
+                try:
+                    response = await client.post(url, headers=headers, json=payload)
+                except httpx.TimeoutException:
+                    last_error = LLMTimeoutError(
+                        f"NVIDIA NIM decision endpoint timed out after {req_timeout:.0f}s"
+                    )
+                    break
+                except httpx.HTTPError as exc:
+                    last_error = LLMHTTPError(
+                        f"NVIDIA NIM decision network error: {exc.__class__.__name__}",
+                        code="network_error",
+                        retryable=True,
+                    )
+                    if attempt < max_attempts:
+                        await self._sleep(self._delay(attempt, None))
+                        continue
+                    break
+
+                if response.status_code == 200:
+                    try:
+                        data = response.json()
+                        answers = data["answers"]
+                        if not isinstance(answers, dict):
+                            raise ValueError("answers must be a JSON object")
+                    except (ValueError, KeyError, TypeError):
+                        last_error = LLMFormatError(
+                            "NVIDIA NIM decision endpoint returned a malformed response envelope"
+                        )
+                        break
+                    served_model = str(data.get("model") or model)
+                    latency_ms = int((time.perf_counter() - started) * 1000)
+                    self._record(
+                        self._log_row(task_id, purpose, model, served_model, "ok", None,
+                                      started, total_attempts, False, {})
+                    )
+                    return {
+                        "model": served_model,
+                        "answers": answers,
+                        "latency_ms": latency_ms,
+                    }
+
+                status = response.status_code
+                body_message = self._error_message(response)
+                if status == 429 or status >= 500:
+                    last_error = LLMHTTPError(
+                        f"NVIDIA NIM decision returned HTTP {status}: {body_message}",
+                        status_code=status,
+                        code="rate_limited" if status == 429 else "server_error",
+                        retryable=True,
+                    )
+                    if attempt < max_attempts:
+                        retry_after = self._retry_after(response)
+                        await self._sleep(self._delay(attempt, retry_after))
+                        continue
+                    break
+                if status in (401, 403):
+                    last_error = LLMHTTPError(
+                        "NVIDIA NIM rejected the credentials (HTTP 401/403); check NVIDIA_API_KEY",
+                        status_code=status,
+                        code="auth_error",
+                    )
+                    break
+                last_error = LLMHTTPError(
+                    f"NVIDIA NIM decision rejected the request (HTTP {status}): {body_message}",
+                    status_code=status,
+                    code="request_rejected",
+                )
+                break
+
+        assert last_error is not None
+        self._record(
+            self._log_row(task_id, purpose, model, None, "error", last_error.code,
+                          started, total_attempts, False, {})
+        )
+        raise last_error
 
     # --- helpers ---
     def _delay(self, attempt: int, retry_after: float | None) -> float:

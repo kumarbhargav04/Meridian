@@ -90,17 +90,33 @@ def format_value(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
+_ENTITY_SUFFIX_RE = re.compile(
+    r"\s+(?:incorporated|inc|limited|ltd|llc|llp|corporation|corp|company|co|pvt|plc)$"
+)
+_ENTITY_PUNCT_RE = re.compile(r"[-_/.,:;()\[\]&]+")
+
+
 def normalize_entity(value: Any) -> str:
-    """Normalised identifier value used to group records across sources."""
+    """Normalised identifier value used to group records across sources.
+
+    Collapses case/whitespace/punctuation separators and strips common trailing corporate
+    suffixes (only when a non-empty base name remains) so e.g. ``"MacBook Pro 14"`` and
+    ``"MacBook-Pro-14"`` or ``"Acme, Inc."`` and ``"Acme"`` match for cross-source checks.
+    """
     if value is None:
         return ""
-    if isinstance(value, str):
-        return collapse_ws(value).casefold()
     if isinstance(value, list):
-        return "|".join(sorted(collapse_ws(str(v)).casefold() for v in value))
+        return "|".join(sorted(normalize_entity(v) for v in value))
     if isinstance(value, bool):
         return "true" if value else "false"
-    return str(value).strip().casefold()
+    raw = str(value).casefold()
+    raw = _ENTITY_PUNCT_RE.sub(" ", raw)
+    raw = collapse_ws(raw)
+    if raw:
+        stripped = _ENTITY_SUFFIX_RE.sub("", raw).strip()
+        if stripped:
+            raw = stripped
+    return raw
 
 
 def normalize_value(value: Any) -> str:
@@ -124,7 +140,9 @@ def _check(passed: bool, detail: str) -> dict[str, Any]:
     return {"passed": bool(passed), "detail": detail}
 
 
-def _value_for_field_error(value: Any, spec: FieldSpec) -> str | None:
+def _value_for_field_error(
+    value: Any, spec: FieldSpec, *, allow_private_urls: bool = False
+) -> str | None:
     """Extra value-quality validation beyond the Pydantic record model."""
     if value is None:
         return "value is missing"
@@ -141,7 +159,10 @@ def _value_for_field_error(value: Any, spec: FieldSpec) -> str | None:
             return "value is empty"
         if spec.type == "url":
             try:
-                validate_syntax_url(value)
+                if allow_private_urls:
+                    validate_syntax_url(value)
+                else:
+                    validate_public_url(value)
             except ValueError as exc:
                 return f"extracted URL value is invalid: {exc}"
         if spec.type == "date":
@@ -336,7 +357,9 @@ def verify_extraction(
         elif extraction_status == "failed":
             checks["value_quality"] = _check(False, claim.get("extraction_error") or "extraction failed")
         elif spec is not None:
-            value_error = _value_for_field_error(value, spec)
+            value_error = _value_for_field_error(
+                value, spec, allow_private_urls=allow_private_urls
+            )
             checks["value_quality"] = _check(
                 value_error is None,
                 f"value matches schema type '{spec.type}'" if value_error is None else value_error,
@@ -529,16 +552,21 @@ def verify_extraction(
                 }
             )
 
-    # Cross-source groups by (entity, field) for claims with valid evidence basis.
+    # Cross-source groups by (normalized_entity, field) for claims with valid evidence basis.
     groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    group_labels: dict[tuple[str, str], str] = {}
     for claim in evaluated:
-        entity = str(claim.get("entity") or "")
+        raw_entity = str(claim.get("entity") or "")
         field = str(claim.get("field") or "")
-        if claim["_basis_ok"] and entity and field and not entity.startswith("record:"):
-            groups[(entity, field)].append(claim)
+        if claim["_basis_ok"] and raw_entity and field and not raw_entity.startswith("record:"):
+            norm_entity = normalize_entity(raw_entity) or raw_entity.casefold()
+            key = (norm_entity, field)
+            groups[key].append(claim)
+            group_labels.setdefault(key, raw_entity)
 
     conflicts: list[dict[str, Any]] = []
-    for (entity, field), group in groups.items():
+    for (norm_entity, field), group in groups.items():
+        entity = group_labels.get((norm_entity, field), norm_entity)
         # Collapse exact duplicates (same source+value+quote) before comparison.
         unique = []
         seen_sig: set[tuple[str, str, str]] = set()

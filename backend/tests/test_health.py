@@ -22,7 +22,7 @@ def test_health_reports_all_services_real_status(client: TestClient) -> None:
     assert isinstance(engine["pid"], int)
 
     assert body["services"]["nvidia_nim"]["status"] == "not_configured"
-    assert body["services"]["nvidia_nim"]["model"] == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert body["services"]["nvidia_nim"]["model"] == "nvidia/nemotron-3-ultra-550b-a55b"
 
     browsers = body["services"]["browsers"]["installed"]
     assert set(browsers) == {"chrome", "edge"}

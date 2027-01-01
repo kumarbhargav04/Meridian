@@ -272,7 +272,7 @@ def test_start_without_api_key_fails_honestly_with_not_configured(tmp_path: Path
         calls = client.get(f"/api/tasks/{task['id']}/llm-calls").json()["calls"]
         assert len(calls) == 1
         assert calls[0]["status"] == "error" and calls[0]["error_code"] == "not_configured"
-        assert calls[0]["requested_model"] == "nvidia/nemotron-3.5-lightning-30b-a3b"
+        assert calls[0]["requested_model"] == "nvidia/nemotron-3-ultra-550b-a55b"
         assert calls[0]["model"] is None and calls[0]["attempts"] == 0
         assert stub.calls == []
         assert browser.calls == []

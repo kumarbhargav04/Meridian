@@ -32,7 +32,7 @@ export const healthyResponse: HealthResponse = {
     },
     nvidia_nim: {
       status: 'not_configured',
-      model: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+      model: 'nvidia/nemotron-3-ultra-550b-a55b',
       base_url: 'https://integrate.api.nvidia.com/v1',
       fallback_models: [],
     },
@@ -60,10 +60,42 @@ export const defaultSettings: SettingsResponse = {
   ai: {
     provider: 'nvidia_nim',
     configured: false,
-    model: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+    model: 'nvidia/nemotron-3-ultra-550b-a55b',
     base_url: 'https://integrate.api.nvidia.com/v1',
     fallback_models: [],
     timeout_seconds: 60,
+  },
+  research: {
+    adapters: [
+      {
+        name: 'general_web',
+        source: 'general',
+        method: 'Browser-rendered page fetch through Chromium CDP.',
+        access_constraints: 'Public pages only.',
+        requires_token: false,
+      },
+      {
+        name: 'github',
+        source: 'github',
+        method: 'GitHub REST API v3 public endpoints.',
+        access_constraints: 'Public data only; optional GITHUB_TOKEN.',
+        requires_token: false,
+      },
+      {
+        name: 'x',
+        source: 'x',
+        method: 'X API v2 GET /2/tweets/{id}.',
+        access_constraints: 'Requires X_BEARER_TOKEN.',
+        requires_token: true,
+      },
+    ],
+    github_configured: false,
+    x_configured: false,
+    http_timeout_seconds: 20,
+  },
+  verification: {
+    max_age_days: 30,
+    min_confidence: 0.5,
   },
   server: { environment: 'development', version: '0.1.0' },
 };
