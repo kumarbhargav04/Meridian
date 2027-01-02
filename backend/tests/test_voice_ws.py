@@ -158,7 +158,7 @@ def test_default_voice_service_status_does_not_load_models(tmp_path: Path) -> No
 def test_voice_config_defaults(tmp_path: Path) -> None:
     settings = Settings(_env_file=None, data_dir=tmp_path)  # type: ignore[call-arg]
     assert settings.voice_enabled is True
-    assert settings.voice_stt_en_primary == "tinyasr"
+    assert settings.voice_stt_en_primary == "faster_whisper"
     assert settings.voice_stt_tenglish_primary == "faster_whisper"
     assert settings.voice_tts_en_primary == "moonshine"
     assert settings.voice_tts_te_primary == "piper_te"

@@ -97,8 +97,10 @@ class Settings(BaseSettings):
     voice_enabled: bool = True
     voice_model_dir: Path | None = None
     # Speech-to-text routing: ordered provider ids per input language style.
-    voice_stt_en_primary: str = "tinyasr"
-    voice_stt_en_fallback: str = "faster_whisper"
+    # Eval (docs/VOICE_EVALUATION.md): faster-whisper wins EN (10.20% WER, 2.5s);
+    # TinyASR wins TE (18.57% WER, 4.72% CER); faster-whisper handles Tenglish.
+    voice_stt_en_primary: str = "faster_whisper"
+    voice_stt_en_fallback: str = "tinyasr"
     voice_stt_te_primary: str = "tinyasr"
     voice_stt_te_fallback: str = "faster_whisper"
     voice_stt_tenglish_primary: str = "faster_whisper"
@@ -110,6 +112,8 @@ class Settings(BaseSettings):
     voice_whisper_model: str = "base"
     voice_whisper_device: str = "cpu"
     voice_whisper_compute_type: str = "int8"
+    voice_whisper_beam_size: int = Field(default=1, ge=1, le=10)
+    voice_whisper_cpu_threads: int = Field(default=0, ge=0, le=64)
     voice_whisper_download_root: Path | None = None
     voice_moonshine_model_arch: str = "tiny_streaming"
     # Text-to-speech routing.

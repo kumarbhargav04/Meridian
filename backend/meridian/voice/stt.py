@@ -287,6 +287,7 @@ class FasterWhisperProvider:
                     self.settings.voice_whisper_model,
                     device=self.settings.voice_whisper_device,
                     compute_type=self.settings.voice_whisper_compute_type,
+                    cpu_threads=self.settings.voice_whisper_cpu_threads,
                     download_root=str(download_root),
                 )
             except Exception as exc:  # noqa: BLE001
@@ -307,6 +308,9 @@ class FasterWhisperProvider:
                 segments, _info = model.transcribe(
                     samples,
                     language=whisper_language,
+                    beam_size=self.settings.voice_whisper_beam_size,
+                    temperature=0.0,
+                    without_timestamps=True,
                     vad_filter=False,
                     condition_on_previous_text=False,
                 )

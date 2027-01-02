@@ -11,6 +11,13 @@ Notes, observations, and changes per session (formatted like `CHANGELOG.md`). Da
   - `Fix: handle empty model list`
   - `Feat: add task pause endpoint`
 
+## [2027-01-02] - Set faster-whisper primary for English STT
+### Changed
+- Swapped English STT default route from `tinyasr → faster_whisper` to `faster_whisper → tinyasr` (`config.py`, `.env.example`, `backend/tests/test_voice_ws.py`) based on `docs/VOICE_EVALUATION.md` (`faster-whisper base` 10.20% WER / 2.5s vs TinyASR 12.88% WER / 10.9s).
+- Kept **Telugu** on `tinyasr → faster_whisper` (`TinyASR` 18.57% WER / 4.72% CER) and **Tenglish** on `faster_whisper`.
+- Applied `faster-whisper` CPU latency optimizations in `backend/meridian/voice/stt.py` (`beam_size=1` via `VOICE_WHISPER_BEAM_SIZE`, `temperature=0.0`, `without_timestamps=True`, configurable `VOICE_WHISPER_CPU_THREADS`).
+- Did **not** convert `TinyAsrProvider` to a persistent warm daemon yet because `tinyasr` is not installed on this machine to verify multi-utterance flushing without EOF (documented as next optimization once tested with the live CLI).
+
 ## [2027-01-02] - Phase 7 complete: Voice
 ### Added / Changed
 - New `backend/meridian/voice/` package (`text`, `audio`, `vad`, `stt`, `tts`, `service`,
