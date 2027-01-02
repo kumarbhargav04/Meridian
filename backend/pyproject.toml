@@ -24,6 +24,10 @@ dependencies = [
 dev = [
     "pytest>=8",
     "pytest-asyncio>=0.24",
+    # Phase 9 full-stack UI E2E test (requires `python -m playwright install chromium`)
+    # and scripts/performance_check.py process RSS measurement.
+    "playwright>=1.50",
+    "psutil>=5.9",
 ]
 # Optional heavy local voice stack (Phase 7). The TinyASR CLI is installed separately:
 #   uv tool install --python 3.12 tinyasr

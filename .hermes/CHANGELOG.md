@@ -2,6 +2,42 @@
 
 All notable changes per phase. Dates are UTC+5:30 local session dates.
 
+## [Phase 9] - 2027-01-02 - End-to-End Testing & Hardening
+### Added
+- Real-stack tests: `backend/tests/test_e2e_playwright.py` (uvicorn serving built SPA + real
+  Rust engine + real Chromium + local fixture + NIM stub; create/approve/complete/Results/
+  Evidence/xlsx export download-validate-delete/reject second task/nav smoke, browser cleanup
+  on setup failure, fixture request-count assertion), `test_recovery_integration.py` (real
+  engine process force-kill mid-task → honest engine-unavailable failure/no fabricated result;
+  graceful app lifespan restart while extraction in flight → new app sees `paused`, resume
+  completes with verified evidence and one page fetch), `test_security_integration.py`
+  (real-browser prompt-injection fixture containment/escaped envelope/unverified fabricated
+  claim; secret absent from outbound NIM messages, captured redacted logs, task/events/results/
+  evidence and json/xlsx/csv/docx exports incl. decompressed XML; security headers/CORS/
+  strengthened traversal checks), `test_secret_scan.py`, `test_voice_stt_runtime.py`.
+- `scripts/secret_scan.py` (tracked + untracked non-ignored files via
+  `git ls-files --cached --others --exclude-standard`, nvapi/private-key/PAT/GitLab/Slack/AWS/
+  Google/npm/env-value patterns, env templates allowlist, exit 1 on findings) and
+  `scripts/performance_check.py` (health cold+warm latency, warm-up+3 small tasks, 300 KB page
+  bounded text/prompt, live navigate/screenshot, RSS; explicit `PERF_BOUNDS` pass/fail JSON).
+- Dev extras: `playwright>=1.50`, `psutil>=5.9`; `scripts/test_all.ps1` runs frontend build
+  before pytest and adds the secret scan gates.
+### Changed / Fixed
+- Rust `probe_browser()` cached process-wide (`OnceLock`) so `/v1/health` no longer spawns
+  Chrome `--version` per call (test added; env overrides read on first call only).
+- `EngineClient` reuses a pooled `httpx.AsyncClient` per event loop; `EngineSupervisor` caches
+  clients per `(loop, timeout)` and closes on start/terminate; per-request `httpx.HTTPError` no
+  longer closes the shared pool (concurrent-request regression test added).
+- faster-whisper `auto` device falls back at transcribe time to cached CPU `int8` after a CUDA
+  load/inference failure; explicit `cuda` still fails honestly.
+- Independent review: 1 Blocking + 6 Should-fix + 4 Nits all fixed with tests (pool tear-down,
+  untracked-file secret scan, secret leak assertions, honest lifespan restart naming, crash
+  failure-cause assertions, browser cleanup/request assertions, perf warm-up/bounds, nits).
+### Docs
+- `docs/PHASE_9_REPORT.md`, Phase 9 checkboxes in `docs/PHASE_PLAN.md`, `README.md`,
+  `.hermes/{ARCHITECTURE,SECURITY,TEST_PLAN,DEVELOPMENT_STATUS,Handoff}.md`. `.env.example`
+  unchanged (Phase 9 adds no env vars).
+
 ## [Phase 8] - 2027-01-02 - Desktop Automation & Exports
 ### Added
 - `backend/meridian/desktop/` package (`errors`, `schemas`, `provider`, `repository`, `service`)

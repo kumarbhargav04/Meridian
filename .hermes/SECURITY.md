@@ -263,7 +263,20 @@ will happen, where, and with what data.
   removed. Real microphone/real model providers evaluated separately (see
   `docs/VOICE_EVALUATION.md`); local models are the only configured providers.
 - Phase 8: exports/logs contain no cookies/tokens; desktop actions approval-gated.
-- Phase 9: full security test pass + dependency/secret audit.
+- Phase 9: **Verified 2027-01-02:** real-browser prompt-injection fixture keeps hostile page
+  text inside the escaped `<untrusted_content>` envelope; fabricated injection-suggested claim/
+  quote is deterministically `Unverified` and only under the Unverified section; configured API
+  key absent from outbound NIM prompt messages (`Authorization` header only), captured formatted/
+  redacted application logs, task/events/results/evidence and json/xlsx/csv/docx exports
+  (incl. decompressed archive XML). Security headers/CORS checks and strengthened SPA path
+  traversal checks (404 or exact SPA shell; no repo/env files). Secret scanner
+  (`scripts/secret_scan.py`) covers tracked + untracked non-ignored files and configured env
+  values, flags tracked/untracked `.env` while allowing env templates; repository clean (217
+  files, 0 findings). Dependency audit: npm 0 vulnerabilities; pip-audit only transitive
+  `orjson 3.13.0` (4 unique PYSEC-2026-4403/4404/4405/4406 advisories, no fix published);
+  Rust OSV.dev 124 crates 0 findings (`cargo audit` CLI not installed). Engine client no longer
+  closes shared pooled connections on a single request error/timeout (concurrent-task safety
+  regression test). Independent review 1 Blocking + 6 Should-fix + 4 Nits all fixed.
 
 ## 12. Accepted scope limitations (documented)
 - Single-user local desktop app; no multi-user auth (Google Login/email OTP explicitly out of

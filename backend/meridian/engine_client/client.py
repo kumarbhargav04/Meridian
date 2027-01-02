@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import contextlib
 import json
 from collections.abc import AsyncIterator
 from typing import Any
@@ -37,6 +39,11 @@ class EngineClient:
         self._base_url = base_url.rstrip("/")
         self._token = token
         self._default_timeout = default_timeout
+        # Reuse one HTTP connection pool per event loop: creating and closing an
+        # AsyncClient for every loopback request adds hundreds of milliseconds on
+        # Windows, which is noticeable on frequently polled endpoints like /health.
+        self._http: httpx.AsyncClient | None = None
+        self._http_loop: asyncio.AbstractEventLoop | None = None
 
     @property
     def base_url(self) -> str:
@@ -44,6 +51,23 @@ class EngineClient:
 
     def _headers(self, *, accept: str = "application/json") -> dict[str, str]:
         return {TOKEN_HEADER: self._token, "Accept": accept}
+
+    def _http_client(self) -> httpx.AsyncClient:
+        loop = asyncio.get_running_loop()
+        if self._http is None or self._http_loop is not loop:
+            self._http = httpx.AsyncClient()
+            self._http_loop = loop
+        return self._http
+
+    async def aclose(self) -> None:
+        """Close the pooled HTTP connection, if one was opened."""
+
+        http = self._http
+        self._http = None
+        self._http_loop = None
+        if http is not None:
+            with contextlib.suppress(Exception):
+                await http.aclose()
 
     async def _request(
         self,
@@ -53,15 +77,20 @@ class EngineClient:
         json_body: dict[str, Any] | None = None,
         timeout: float | None = None,
     ) -> Any:
+        http = self._http_client()
         try:
-            async with httpx.AsyncClient(timeout=timeout or self._default_timeout) as client:
-                response = await client.request(
-                    method,
-                    f"{self._base_url}{path}",
-                    headers=self._headers(),
-                    json=json_body,
-                )
+            response = await http.request(
+                method,
+                f"{self._base_url}{path}",
+                headers=self._headers(),
+                json=json_body,
+                timeout=timeout or self._default_timeout,
+            )
         except httpx.HTTPError as exc:
+            # Do NOT close the shared pool here: concurrent tasks reuse this client,
+            # and a per-request error (including a timeout) must not tear down their
+            # in-flight connections. httpx already discards a failed connection, so
+            # the next call gets a fresh socket (e.g. after an engine restart).
             raise EngineUnavailable(f"engine request failed: {exc.__class__.__name__}") from exc
 
         if response.status_code >= 400:

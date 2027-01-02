@@ -294,3 +294,49 @@ Each phase report ends with a `BLOCKED / NOT TESTED` table listing anything not 
   concurrent approval race (single-use conditional UPDATE covered by DB semantics/tests in-process
   only; no multi-process race harness), non-Windows providers (adapter reports unavailable),
   PDF export (not implemented; `.docx` is readable document format).
+
+## 13. Phase 9 test notes (implemented)
+- **Real-stack E2E:** `test_e2e_playwright.py` — real uvicorn serving built `frontend/dist`, real
+  app/engine/Chromium, local fixture, NIM stub; create task → approval → approve → completed
+  events → Results/Evidence → xlsx export download/validate/delete → second task reject/cancel
+  (fixture GET count proves rejection never fetched) → nav smoke; no `pageerror`; browser closed
+  on setup failure. Skips honestly without built frontend/engine/Playwright/Chromium.
+- **Recovery:** `test_recovery_integration.py` — real engine process force-kill mid-task →
+  engine health unavailable, task `failed` with engine-unavailable error (not stub gate timeout)
+  and `task.failed` payload, no fabricated result, backend responsive + new task; graceful app
+  lifespan restart (not OS-level kill) while extraction in flight → new app on same data dir
+  sees `paused` (`interrupted_by_shutdown`/`interrupted_by_restart`) → resume completes with
+  verified evidence and fixture fetched once.
+- **Security:** `test_security_integration.py` — real-browser prompt-injection fixture
+  (escaped `</untrusted_content>` breakout contained, fabricated claim `unverified` only under
+  Unverified section, verified report clean); secret absent from NIM stub prompt messages (only
+  expected Bearer header), captured redacted logs, task/events/results/evidence and all four
+  export formats incl. decompressed xlsx/docx XML; JSON export excludes injected claim/
+  instructions; security headers/CORS and traversal checks (404 or exact SPA shell, no README/
+  `.env.example` markers).
+- **Secret scan:** `test_secret_scan.py` — repo clean (empty and real env-secret scans); planted
+  nvapi/private-key/GitHub/GitLab/Google/npm/env-value shapes detected; fixture key shape and
+  env templates allowed; temporary git repo proves untracked planted secret detection, CLI exit
+  1, tracked `.env` flagged, `.env.example` allowed. CLI clean: 217 files, 0 findings.
+- **Performance:** `scripts/performance_check.py` — all six explicit smoke bounds pass; health
+  cold 240.05 ms then p50 3.67 / p95 4.28 ms; small warm-up 992.99 ms + runs [720.18, 700.52,
+  810.13] median 720.18 ms; 300 KB page 792.68 ms with `source_text_length=8000` (limit),
+  prompt 8,525 chars, evidence present, tail sentinel absent; live navigate 436.38 ms, PNG
+  1440×900 13,424 bytes; RSS +664.4 MB.
+- **Voice:** `test_voice_stt_runtime.py` (fake-model unit tests for `auto` CUDA failure → cached
+  CPU int8 retry and explicit `cuda` honest failure); real smoke on cached FLEURS EN + local
+  models exercised the real CUDA→CPU fallback (`fallback_used=false`, 6,417 ms cold / 1,588 ms
+  warm) and Moonshine TTS EN (84,000 PCM bytes, 5,516 ms).
+- **Engine pooling:** `test_engine_process.py` adds per-`(loop,timeout)` client cache,
+  within-loop pool reuse, and concurrent-request survival when another request times out.
+- **Real-website / challenge:** opt-in live research 2 passed (GitHub ok; Reddit 403/X no-token/
+  YouTube/general no-browser honest Source Unavailable); challenge integration 4 passed (local
+  challenge fixture manual intervention/recheck/resume, no solving/bypass).
+- **Gate / audits:** full gate 8/8 PASS exit 0 (Rust 44, vitest 60/11 files, build 33 modules,
+  secret scan clean, pytest 347 passed / 3 skipped); npm 0 vulnerabilities; pip-audit only
+  `orjson 3.13.0` advisories (no fix); OSV.dev Rust 124 crates 0 findings.
+- **Honest NOT TESTED / BLOCKED:** live NIM BLOCKED (no `NVIDIA_API_KEY`); real third-party
+  CAPTCHA/Cloudflare pages; X live API; Reddit success path from this network; live YouTube
+  watch-page/general-web rendering in opt-in smoke; physical microphone/audio; real human
+  Tenglish speech; whisper.cpp/AI4Bharat IndicF5/larger Whisper models; real CUDA GPU success
+  pass; OS-level backend process kill/restart; `cargo audit` CLI.

@@ -863,3 +863,33 @@ no visible window for manual CAPTCHA handoff).
   LLM/task workflow (manual/explicit API only); `DOCX` is the readable document format (PDF not
   implemented); export deletion of legacy orphaned files/failed unlink logged; live NIM still
   BLOCKED without `NVIDIA_API_KEY`.
+
+## 20. Phase 9 end-to-end testing and hardening
+- **Engine client pooling:** `EngineClient` lazily creates and reuses one pooled
+  `httpx.AsyncClient` per running event loop (`_http_client()`), exposing `aclose()`;
+  `EngineSupervisor` caches clients per `(event loop, default timeout)` and closes them before
+  engine start and on shutdown/terminate. Per-request `httpx.HTTPError` (including timeouts)
+  raises `EngineUnavailable` without closing the shared pool, so concurrent tasks sharing the
+  client are never torn down by another request's failure.
+- **Rust health probe cache:** `meridian-browser` caches `probe_browser()` in a process-wide
+  `OnceLock<Value>` so `/v1/health` does not spawn Chrome `--version` per call; environment
+  overrides are resolved on first call only (session launch still resolves browser path/args
+  live).
+- **Voice runtime fallback:** `FasterWhisperProvider` builds models through `_build_model`;
+  with `device=auto`, if CUDA model load/inference fails at transcribe time it rebuilds and
+  caches a CPU `int8` model and retries once under the provider lock; explicit `device=cuda`
+  surfaces the failure (`stt_failed`), never silently downgrading.
+- **Test tooling:** `scripts/secret_scan.py` (git `--cached --others --exclude-standard` file
+  list or filesystem fallback, credential patterns + configured env secret values, `.env`
+  detection with env-template allowlist, exit code 1 on findings) and
+  `scripts/performance_check.py` (real backend/engine/Chromium probe: health cold+40 warm,
+  warm-up+3 small tasks, 300 KB page text/prompt bounds, live navigate/state/screenshot, RSS via
+  psutil; explicit `PERF_BOUNDS` with pass/fail JSON). `scripts/test_all.ps1` order: Rust
+  fmt/clippy/test/build → frontend vitest → frontend typecheck+build → secret scan → pytest.
+- **Real-stack tests:** Playwright UI E2E (`test_e2e_playwright.py`), recovery
+  (`test_recovery_integration.py` — real engine kill + graceful app lifespan restart/resume),
+  security (`test_security_integration.py` — prompt-injection fixture, secret containment across
+  prompts/logs/exports, headers/CORS/traversal), secret scanner and voice runtime tests.
+- **Known limitations:** OS-level backend process kill/restart not tested (in-process lifespan
+  restart only); live NIM BLOCKED; real GPU success path not tested; dependency advisory
+  `orjson 3.13.0` transitive with no fix.

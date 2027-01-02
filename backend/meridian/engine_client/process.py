@@ -50,6 +50,9 @@ class EngineSupervisor:
         self._stopping = False
         self._output_task: asyncio.Task[None] | None = None
         self._recent_output: deque[str] = deque(maxlen=20)
+        # One pooled EngineClient per (event loop, default timeout) so loopback calls
+        # reuse keep-alive connections instead of reconnecting on every request.
+        self._clients: dict[tuple[asyncio.AbstractEventLoop, float], EngineClient] = {}
 
     # --- properties ---
     @property
@@ -67,10 +70,30 @@ class EngineSupervisor:
     def build_client(self, *, default_timeout: float = 5.0) -> EngineClient:
         if self._url is None:
             raise EngineStartError("engine has not been started")
-        return EngineClient(self._url, self._token, default_timeout=default_timeout)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return EngineClient(self._url, self._token, default_timeout=default_timeout)
+        key = (loop, float(default_timeout))
+        client = self._clients.get(key)
+        if client is None:
+            # Drop entries for closed loops so test suites creating many app instances
+            # do not accumulate stale clients.
+            for stale_key in [k for k, c in self._clients.items() if k[0].is_closed()]:
+                self._clients.pop(stale_key, None)
+            client = EngineClient(self._url, self._token, default_timeout=default_timeout)
+            self._clients[key] = client
+        return client
+
+    async def _close_clients(self) -> None:
+        clients = list(self._clients.values())
+        self._clients.clear()
+        for client in clients:
+            await client.aclose()
 
     # --- lifecycle ---
     async def start(self) -> None:
+        await self._close_clients()
         if not self._settings.engine_autostart:
             self._last_error = "engine autostart is disabled (ENGINE_AUTOSTART=false)"
             logger.info("engine_autostart_disabled")
@@ -182,6 +205,7 @@ class EngineSupervisor:
         logger.info("engine_stopped", extra=log_extra(pid=proc.pid))
         self._process = None
         self._url = None
+        await self._close_clients()
 
     async def _pump_output(self) -> None:
         proc = self._process

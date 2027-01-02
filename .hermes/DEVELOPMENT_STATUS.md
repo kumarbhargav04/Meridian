@@ -1,17 +1,15 @@
 # Meridian — Development Status
 
-Last updated: 2027-01-02 (Phase 8 completed)
+Last updated: 2027-01-02 (Phase 9 completed)
 
 ## Current phase
-- **Phase 9 — End-to-End Testing & Hardening** next. Last gate: Phase 8 **PASS** (independent
-  reviewer verdict changes requested: 1 Blocking + 8 Should-fix + 9 Nits — all fixed with tests
-  and re-verified; follow-up re-review confirmed fixes and 2 remaining UI Should-fix
-  regressions fixed with tests; separate Windows desktop automation via pywinauto UIA with read-only
-  inspection/dry-run, explicit approval gate, changed-window fail-closed, typed-text masking/
-  scrubbing, audit logging and recovery; persisted redacted task exports xlsx/csv/json/docx
-  verified by reopening + decompressed XML secret scans; real Win32 fixture integration passed;
-  full gate exit 0: pytest 333 passed / 3 skipped, Rust 43 passed, vitest 60 passed (11 files)
-  + build; live NVIDIA NIM **BLOCKED** — no `NVIDIA_API_KEY`).
+- **Phase 10 — Final Release** next. Last gate: Phase 9 **PASS** (real-stack Playwright UI E2E,
+  recovery engine-crash + graceful lifespan restart/resume, security prompt-injection/secret-leak
+  suite, secret scanner incl. untracked files, performance probe with explicit bounds, voice
+  smoke + CUDA→CPU runtime fallback, opt-in live research, dependency audits; independent reviewer
+  verdict changes requested 1 Blocking + 6 Should-fix + 4 Nits — all fixed with tests and
+  re-verified; full gate exit 0: pytest 347 passed / 3 skipped, Rust 44 passed, vitest 60 passed
+  (11 files) + build; live NVIDIA NIM **BLOCKED** — no `NVIDIA_API_KEY`).
 
 ## Phase log
 | Phase | Gate | Date | Report | Notes |
@@ -25,7 +23,7 @@ Last updated: 2027-01-02 (Phase 8 completed)
 | 6 — Extraction & Verification | PASS | 2027-01-01 | `docs/PHASE_6_REPORT.md` | LLM-generated task-specific schema (Pydantic + JSON Schema), structured records/claims with full provenance, deterministic six-state verification engine, Results + Evidence Viewer UI, `/results` + `/evidence` APIs, report from verified/attributed data only; 245 pytest passed / 3 skipped (live NIM + opt-in live research BLOCKED), 43 cargo, 34 vitest; independent reviewer 0 Blocking + 6 Should-fix all fixed |
 | 7 - Voice | PASS | 2027-01-02 | `docs/PHASE_7_REPORT.md` | Telegram TinyASR primary EN/TE (real 90-utterance EN/TE/Tenglish eval: TinyASR TE 18.57% WER, EN 12.88%; faster-whisper base TE 108.96% documented warning; Moonshine EN-only); Silero VAD; PTT+live WebSocket; Moonshine/Piper TTS + Tenglish segmentation; interrupt/mute/stop/cancel; no raw audio stored; remote disclosure; same task/approval API; reviewer 1 Blocking + 3 Should-fix + 4 Nits all fixed; pytest 310 passed / 3 skipped, Rust 43, vitest 51 (10 files) |
 | 8 — Desktop Automation & Exports | PASS | 2027-01-02 | `docs/PHASE_8_REPORT.md` | Separate Windows UIA/pywinauto desktop automation (inspection/dry-run, conditional single-use approval, changed-window fail-closed, typed-text masking/scrubbing, audit, recovery) + redacted xlsx/csv/json/docx exports (reopen-verified + decompressed XML secret scans, formula/path safety) + Desktop/Export UI; reviewer 1 Blocking + 8 Should-fix + 9 Nits all fixed + follow-up 2 UI Should-fix fixed; pytest 333 passed / 3 skipped, Rust 43, vitest 60 (11 files) |
-| 9 — End-to-End Testing & Hardening | pending | — | — | |
+| 9 — End-to-End Testing & Hardening | PASS | 2027-01-02 | `docs/PHASE_9_REPORT.md` | Real-stack Playwright E2E, engine-crash + graceful lifespan-restart recovery, prompt-injection/secret containment, secret scan (tracked+untracked), perf probe w/ bounds, voice CUDA→CPU fallback, live research opt-in (GitHub ok, Reddit 403/X no-token honest unavailable), dependency audits (npm 0; pip only orjson advisories no fix; OSV 124 crates 0); reviewer 1 Blocking + 6 Should-fix + 4 Nits all fixed; pytest 347 passed / 3 skipped, Rust 44, vitest 60 (11 files), gate 8/8 |
 | 10 — Final Release | pending | — | — | |
 
 ## Known bugs
@@ -145,6 +143,19 @@ Last updated: 2027-01-02 (Phase 8 completed)
   xlsx/docx reopened and decompressed XML scanned for secrets; readable format resolved to
   `.docx` via python-docx (client `.md` download remains).
 
+- D23: Phase 9 testing/hardening: pooled `httpx.AsyncClient` per event loop in `EngineClient`
+  (shared `EngineSupervisor` caches per `(loop, timeout)`, closes on start/terminate; per-request
+  `httpx.HTTPError` never closes the shared pool), cached Rust `probe_browser()` (`OnceLock`,
+  env overrides read on first call; session launch resolves live), faster-whisper `auto`
+  transcribe-time CUDA→CPU `int8` fallback (cached, one retry, explicit `cuda` never downgrades);
+  reusable test tooling `scripts/secret_scan.py` (tracked + untracked non-ignored files,
+  env template allowlist) and `scripts/performance_check.py` (warm-up separated, explicit smoke
+  bounds); real-stack tests (Playwright E2E against built SPA + real engine/Chromium, engine
+  kill + graceful lifespan restart recovery, prompt-injection/secret containment incl. logs and
+  all export formats). Honest limits: no live NIM key (BLOCKED), OS-level backend kill/restart
+  not tested (in-process lifespan restart only), real GPU success pass not tested, real
+  third-party CAPTCHA/Cloudflare/local challenge fixture only.
+
 ## Test results
 | Phase | Python (pytest) | Rust (cargo test) | Frontend (vitest) | Other | Result |
 |---|---|---|---|---|---|
@@ -157,6 +168,7 @@ Last updated: 2027-01-02 (Phase 8 completed)
 | 6 | 245 passed, 3 skipped (live NIM BLOCKED; opt-in live research BLOCKED ×2; 42 focused Phase 6/engine/schema tests; real-Chromium integration passed) | 43 passed | 34 passed | `test_all.ps1` 7/7 (exit 0), frontend build | PASS |
 | 7 | 310 passed, 3 skipped (live NIM BLOCKED; opt-in live research BLOCKED ×2; 65 focused voice tests incl. real Silero VAD + real Moonshine CLI cancellation; real-Chromium integration passed) | 43 passed | 51 passed (10 files; 17 voice tests) | `test_all.ps1` 7/7 (exit 0), frontend build; real 90-utterance STT + TTS evaluation | PASS |
 | 8 | 333 passed, 3 skipped (live NIM BLOCKED; opt-in live research BLOCKED ×2; 23 focused Phase 8 tests incl. real Windows pywinauto UIA fixture integration; real-Chromium integration passed) | 43 passed | 60 passed (11 files; 9 DesktopPage + export tests) | `test_all.ps1` 7/7 (exit 0), frontend build; real Win32 UIA fixture | PASS |
+| 9 | 347 passed, 3 skipped (live NIM BLOCKED; opt-in live research BLOCKED ×2; 18 focused Phase 9 tests incl. real-stack Playwright E2E, recovery, security, scanner, engine pooling, voice runtime; focused voice 68; challenge integration 4; opt-in live research 2) | 44 passed | 60 passed (11 files) | `test_all.ps1` 8/8 (exit 0), secret scan clean 217 files, perf probe all bounds pass, voice smoke, dependency audits | PASS |
 
 ## Environment
 - Python 3.11.9 (system), Node 26.13.0 / npm 11.20.0 (`cmd /c npm`), Git 2.56.0.
@@ -173,6 +185,11 @@ Last updated: 2027-01-02 (Phase 8 completed)
   0.6.9 (uia), uiautomation 2.0.29 (evaluated, not adopted), comtypes 1.5.1, pywin32 312
   (real Windows 10.0.26300 interactive desktop available); reportlab 5.1.3 installed but unused
   (PDF not implemented).
+- Phase 9 test tooling: Playwright Python 1.65.3 + Chromium 1255, psutil 7.2.2, pip-audit 2.10.1;
+  full Python 347 passed / 3 skipped; performance probe on debug engine build; dependency
+  audits: npm 0 vulnerabilities, pip-audit only `orjson 3.13.0` (PYSEC-2026-4403/4404/4405/4406,
+  no fix; transitive via langgraph-sdk/langsmith), Rust OSV.dev 124 crates 0 findings (`cargo
+  audit` CLI not installed).
 
 ## Blockers / open items
 - **OBSCURA (Phase 2):** not installed / adapter not implemented → typed `Unsupported`. Documented.
@@ -203,6 +220,13 @@ Last updated: 2027-01-02 (Phase 8 completed)
   stderr paths in errors, Stop semantics wording, legacy eval-cache migration/non-content-hash
   TTS fingerprints) — all fixed with regression tests and re-verified; see
   `docs/PHASE_7_REPORT.md` §11.
+  Phase 9 independent reviewer subagent **COMPLETED** with verdict changes requested: 1 Blocking
+  (shared pooled `EngineClient` closed by any single failed/timed-out request, tearing down
+  concurrent tasks' connections — fixed by not calling `aclose()` on per-request errors plus
+  concurrent-request regression test), 6 Should-fix (untracked-file secret scanning, secret-leak
+  assertions for prompts/logs/non-JSON exports, honest lifespan-restart naming, crash
+  failure-cause assertions, Playwright browser cleanup + recorded request assertion, perf
+  warm-up/bounds) and 4 Nits — all fixed and re-verified; see `docs/PHASE_9_REPORT.md` §11.
 - **PHASE 5 LIVE PLATFORMS:** real GitHub repo/search succeeded (HTTP 200, evidence captured);
   Reddit public JSON returned HTTP 403 from this network → Source Unavailable (no bypass); X
   live not tested (no `X_BEARER_TOKEN`) → no-token Source Unavailable path tested offline;
@@ -242,7 +266,14 @@ Last updated: 2027-01-02 (Phase 8 completed)
   concurrent-decision race is defended by conditional UPDATE but no multi-process race harness;
   readable export format is `.docx` (PDF not implemented); live NIM schema/extraction quality
   still NOT TESTED live (no `NVIDIA_API_KEY`).
-- **NEXT:** Phase 9 — End-to-End Testing & Hardening (functional, integration, security, recovery
-  incl. restart/resume + engine crash, performance, voice, real-website/human-intervention
-  local challenge tests; prompt-injection fixtures; secret scan; dependency audit; fix defects,
-  retest, independent review, report/status).
+- **PHASE 9 LIMITS:** live NVIDIA NIM still **BLOCKED** (no `NVIDIA_API_KEY`); real
+  third-party CAPTCHA/Cloudflare pages NOT TESTED (local fixture only, no solving/bypass); X
+  live API NOT TESTED (no `X_BEARER_TOKEN`); Reddit success path returned HTTP 403 from this
+  network (honest Source Unavailable); YouTube watch-page/general-web live rendering not in
+  opt-in smoke; physical microphone/audio devices, real human Tenglish speech, whisper.cpp/
+  AI4Bharat IndicF5/larger Whisper models, real CUDA GPU success pass NOT TESTED; restart test
+  is graceful in-process app lifespan restart (OS-level backend kill not tested); `cargo audit`
+  CLI not installed (OSV.dev querybatch used); `orjson 3.13.0` transitive advisories have no fix.
+- **NEXT:** Phase 10 — Final Release (packaging/install/run instructions, environment
+  configuration guide, user/architecture docs, demo scenarios, release checklist, clean-
+  environment verification of documented steps, final report/status consistency, commit/push).

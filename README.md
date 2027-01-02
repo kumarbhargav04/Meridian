@@ -57,10 +57,27 @@ Open `http://127.0.0.1:8000/` (or `http://127.0.0.1:5173/` in dev mode) to view 
 
 ## Running Checks & Tests
 
-Run the full automated verification suite (Rust `fmt`, `clippy`, `test`, `build`; Python `pytest`; frontend `vitest`, typecheck, and production build):
+Run the full automated verification suite (Rust `fmt`, `clippy`, `test`, `build`; frontend `vitest`, typecheck, and production build; Python secret scan; Python `pytest`):
 
 ```powershell
 .\scripts\test_all.ps1
+```
+
+The Phase 9 full-stack Playwright E2E test needs the dev extras and a Chromium browser for
+Playwright (the frontend must be built first; `test_all.ps1` builds it before pytest):
+
+```powershell
+python -m pip install -e "backend[dev]"
+python -m playwright install chromium
+python scripts\secret_scan.py          # repo secret scan incl. untracked (also in test_all.ps1)
+python scripts\performance_check.py    # real backend/engine/Chromium performance + RSS probe
+```
+
+Opt-in real-network research smoke (honest availability per platform; skipped by default):
+
+```powershell
+$env:MERIDIAN_RUN_LIVE_RESEARCH = "1"
+cd backend; python -m pytest -o addopts="" -q -rs -s tests/test_live_research.py
 ```
 
 Optional voice models/evaluation data are prepared separately (written to gitignored `data/`):
@@ -109,6 +126,7 @@ Runtime files (SQLite database, checkpoints, screenshots, browser profiles) are 
 | [docs/PHASE_7_REPORT.md](docs/PHASE_7_REPORT.md) | Phase 7: Voice (TinyASR/faster-whisper/Moonshine STT, Silero VAD, Moonshine/Piper TTS, WebSocket sessions, voice commands) |
 | [docs/VOICE_EVALUATION.md](docs/VOICE_EVALUATION.md) | Phase 7 voice evaluation results (90-utterance EN/TE/Tenglish + TTS, licences, limitations) |
 | [docs/PHASE_8_REPORT.md](docs/PHASE_8_REPORT.md) | Phase 8: Desktop automation (Windows UI Automation, approval gate) and exports (xlsx/csv/json/docx) |
+| [docs/PHASE_9_REPORT.md](docs/PHASE_9_REPORT.md) | Phase 9: End-to-end testing & hardening (Playwright UI E2E, recovery, security, secret scan, performance, voice runtime, dependency audit) |
 
 ## Commit Convention
 

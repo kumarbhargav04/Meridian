@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command as StdCommand, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -1351,17 +1351,29 @@ pub fn browser_executable() -> Option<PathBuf> {
 }
 
 /// Check whether a Chromium browser is installed, optionally with its `--version` output.
+///
+/// The probe spawns the browser executable once per engine process and caches the
+/// result: `/v1/health` is called frequently by the backend and UI, and spawning
+/// Chrome/Edge on every health check costs hundreds of milliseconds.
+/// Cached process-global browser probe used by `/v1/health` so health checks do not spawn
+/// Chrome `--version` on every call. Environment overrides are read on the first call only;
+/// session launch still resolves the browser path/arguments live.
 pub fn probe_browser() -> Value {
-    let Some(path) = find_browser_path() else {
-        return json!({ "found": false, "path": null, "version": null });
-    };
-    let version = StdCommand::new(&path)
-        .arg("--version")
-        .output()
-        .ok()
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
-        .filter(|s| !s.is_empty());
-    json!({ "found": true, "path": path.display().to_string(), "version": version })
+    static CACHED: OnceLock<Value> = OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            let Some(path) = find_browser_path() else {
+                return json!({ "found": false, "path": null, "version": null });
+            };
+            let version = StdCommand::new(&path)
+                .arg("--version")
+                .output()
+                .ok()
+                .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+                .filter(|s| !s.is_empty());
+            json!({ "found": true, "path": path.display().to_string(), "version": version })
+        })
+        .clone()
 }
 
 #[cfg(test)]
@@ -1381,6 +1393,26 @@ mod tests {
         assert!(desktop_user_agent("").is_none());
         assert!(desktop_user_agent("Firefox").is_none());
         assert!(desktop_user_agent("Chrome/abc").is_none());
+    }
+
+    #[test]
+    fn probe_browser_result_is_cached_and_stable() {
+        let first = probe_browser();
+        let second = probe_browser();
+        assert_eq!(first, second);
+        let found = first
+            .get("found")
+            .and_then(Value::as_bool)
+            .expect("probe result must include a boolean found flag");
+        if found {
+            assert!(first
+                .get("path")
+                .and_then(Value::as_str)
+                .is_some_and(|p| !p.is_empty()));
+        } else {
+            assert!(first.get("path").is_some_and(|value| value.is_null()));
+        }
+        assert!(first.get("version").is_some());
     }
 
     #[test]

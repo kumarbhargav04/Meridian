@@ -25,9 +25,10 @@ Run-Step "Rust: cargo fmt --check" $engineDir { cargo fmt --manifest-path engine
 Run-Step "Rust: cargo clippy" $engineDir { cargo clippy --manifest-path engine/Cargo.toml --all-targets -- -D warnings }
 Run-Step "Rust: cargo test" $engineDir { cargo test --manifest-path engine/Cargo.toml }
 Run-Step "Rust: cargo build (engine binary)" $engineDir { cargo build --manifest-path engine/Cargo.toml }
-Run-Step "Python: pytest" $backendDir { python -m pytest -q }
 Run-Step "Frontend: vitest" $frontendDir { cmd /c "npm test" }
 Run-Step "Frontend: typecheck + production build" $frontendDir { cmd /c "npm run build" }
+Run-Step "Python: secret scan" $repoRoot { python scripts/secret_scan.py }
+Run-Step "Python: pytest" $backendDir { python -m pytest -q }
 
 Write-Host "`n=== Summary ===" -ForegroundColor Cyan
 $results | ForEach-Object { "{0,-42} {1}" -f $_.Step, $(if ($_.ExitCode -eq 0) { "PASS" } else { "FAIL ($($_.ExitCode))" }) }

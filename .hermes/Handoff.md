@@ -11,6 +11,56 @@ Notes, observations, and changes per session (formatted like `CHANGELOG.md`). Da
   - `Fix: handle empty model list`
   - `Feat: add task pause endpoint`
 
+## [2027-01-02] - Phase 9 complete: End-to-End Testing & Hardening
+### Added / Changed
+- Real-stack tests: `test_e2e_playwright.py` (real uvicorn serving built SPA + real Rust engine +
+  real Chromium + local fixture + NIM stub; full UI create/approve/complete/Results/Evidence/
+  xlsx export download-validate-delete/second-task reject/nav smoke; browser cleanup on setup
+  failure; fixture request count proves rejection never fetched), `test_recovery_integration.py`
+  (real engine process force-kill mid-task → failed with engine-unavailable error, no fabricated
+  result, backend up/new task; graceful app lifespan restart while extraction in flight → new
+  app sees `paused`, resume completes with verified evidence and one page fetch),
+  `test_security_integration.py` (real-browser prompt-injection fixture containment; secret
+  absent from outbound NIM prompt messages, captured redacted logs, task/events/results/evidence
+  and json/xlsx/csv/docx exports incl. decompressed XML; headers/CORS/traversal), plus
+  `test_secret_scan.py` and `test_voice_stt_runtime.py`.
+- `scripts/secret_scan.py` scans tracked + untracked non-ignored files, env templates allowed,
+  exit 1 on findings; `scripts/performance_check.py` separates health cold call and task warm-up,
+  has explicit `PERF_BOUNDS` (fail exit 1), measures 300 KB page text/prompt bounds, live browser
+  navigate/screenshot, RSS. `scripts/test_all.ps1` runs frontend build before pytest and adds
+  secret scan (8 steps). Dev extras add `playwright>=1.50`, `psutil>=5.9`.
+- Fixes: Rust `probe_browser()` cached via `OnceLock` (health no longer spawns Chrome `--version`;
+  env overrides first-call only, session launch resolves live); pooled `httpx.AsyncClient` per
+  event loop in `EngineClient` + `EngineSupervisor` per-`(loop,timeout)` cache/close, with
+  per-request `httpx.HTTPError` **not** closing the shared pool (concurrent-request regression
+  test); faster-whisper `auto` transcribe-time CUDA→CPU `int8` cached fallback (one retry;
+  explicit `cuda` fails honestly).
+- Independent reviewer: 1 Blocking + 6 Should-fix + 4 Nits — all fixed with tests (pool teardown,
+  untracked-file secret scan, secret leak assertions, honest lifespan restart naming, crash
+  failure cause, browser cleanup/request assertion, perf warm-up/bounds, nits).
+- Docs: `docs/PHASE_9_REPORT.md`, Phase 9 checkboxes in `docs/PHASE_PLAN.md`, `README.md`,
+  `.hermes/{ARCHITECTURE,SECURITY,TEST_PLAN,DEVELOPMENT_STATUS,CHANGELOG,Handoff}.md`.
+  `.env.example` unchanged (no new env vars).
+### Verified
+- Full gate `scripts/test_all.ps1`: 8/8 PASS exit 0 (Rust fmt/clippy/test 44/build, vitest 60
+  (11 files), frontend build 33 modules, secret scan clean 217 listed files, pytest 347 passed /
+  3 skipped). Focused Phase 9 suite 18 passed; voice suite 68; challenge integration 4; opt-in
+  live research 2 passed (GitHub ok, Reddit 403/X no-token honest Source Unavailable).
+- Performance probe exit 0 all bounds pass: health cold 240.05 ms then p50 3.67 / p95 4.28 ms;
+  small task warm-up 992.99 ms, runs [720.18, 700.52, 810.13] median 720.18 ms; large 300 KB
+  page 792.68 ms (`source_text_length=8000`, prompt 8,525 chars, tail sentinel absent); live
+  navigate 436.38 ms, PNG 1440×900 13,424 bytes; RSS +664.4 MB.
+- Voice real smoke (cached FLEURS EN + local models): faster_whisper EN 6,417 ms cold incl.
+  CUDA→CPU fallback / 1,588 ms warm, `fallback_used=false`, confidence 0.844/0.916; Moonshine TTS
+  EN 16 kHz 84,000 PCM bytes latency 5,516 ms.
+- Dependency audits: npm 0 vulnerabilities; pip-audit only `orjson 3.13.0` (4 unique advisories,
+  no fix, transitive via langgraph-sdk/langsmith); Rust OSV.dev 124 crates 0 findings (`cargo
+  audit` CLI not installed).
+- Honest limits: live NIM BLOCKED (no `NVIDIA_API_KEY`); real third-party CAPTCHA/Cloudflare,
+  X live API, Reddit success, live YouTube/general-web rendering, physical mic/audio, real human
+  Tenglish, whisper.cpp/IndicF5/larger Whisper, real CUDA GPU success pass, OS-level backend
+  kill/restart NOT TESTED.
+
 ## [2027-01-02] - Voice STT benchmarks and TinyASR CLI probe
 ### Added / Changed
 - Fixed stale post-`e3b7dd1` voice tests: `voice_fakes.run_ptt_transcript` default provider and

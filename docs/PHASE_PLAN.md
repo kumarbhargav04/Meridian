@@ -115,10 +115,10 @@ explicitly and never reported as passed.
 - [x] Independent review done; report + status updated.
 
 ### Phase 9 — End-to-End Testing & Hardening
-- [ ] Functional, integration, security, recovery (restart/resume, engine crash), performance, voice, real-website and human-intervention (local challenge page) tests executed with recorded results.
-- [ ] Prompt-injection fixture tests pass; secret scan clean; dependency audit reviewed.
-- [ ] Defects found are fixed and retested.
-- [ ] Independent review done; report + status updated.
+- [x] Functional, integration, security, recovery (restart/resume, engine crash), performance, voice, real-website and human-intervention (local challenge page) tests executed with recorded results.
+- [x] Prompt-injection fixture tests pass; secret scan clean; dependency audit reviewed.
+- [x] Defects found are fixed and retested.
+- [x] Independent review done; report + status updated.
 
 ### Phase 10 — Final Release
 - [ ] Packaging + install/run instructions; environment configuration guide (`.env.example`, prerequisites).
