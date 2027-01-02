@@ -110,8 +110,10 @@ class Settings(BaseSettings):
     voice_tinyasr_offline: bool = False
     voice_stt_timeout_seconds: float = Field(default=45.0, gt=0, le=300)
     voice_whisper_model: str = "base"
-    voice_whisper_device: str = "cpu"
-    voice_whisper_compute_type: str = "int8"
+    # "auto" selects CUDA when available and falls back to CPU.
+    voice_whisper_device: str = "auto"
+    # "auto" selects float16 on CUDA and int8 on CPU.
+    voice_whisper_compute_type: str = "auto"
     voice_whisper_beam_size: int = Field(default=1, ge=1, le=10)
     voice_whisper_cpu_threads: int = Field(default=0, ge=0, le=64)
     voice_whisper_download_root: Path | None = None

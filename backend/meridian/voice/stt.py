@@ -242,6 +242,34 @@ class TinyAsrProvider:
         )
 
 
+def _detect_cuda_available() -> bool:
+    """Return True if a CUDA device is available to CTranslate2 or PyTorch."""
+    try:
+        import ctranslate2
+
+        if int(ctranslate2.get_cuda_device_count()) > 0:
+            return True
+    except Exception:  # noqa: BLE001 - treat missing/broken CUDA runtime as unavailable
+        pass
+    try:
+        import torch
+
+        return bool(torch.cuda.is_available())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _resolve_whisper_runtime(device: str, compute_type: str) -> tuple[str, str]:
+    """Resolve `auto` device and compute_type for faster-whisper."""
+    dev = (device or "auto").strip().lower()
+    if dev == "auto":
+        dev = "cuda" if _detect_cuda_available() else "cpu"
+    ct = (compute_type or "auto").strip().lower()
+    if ct == "auto":
+        ct = "float16" if dev == "cuda" else "int8"
+    return dev, ct
+
+
 class FasterWhisperProvider:
     """faster-whisper (CTranslate2) for Telugu/Tenglish fallback and English fallback."""
 
@@ -258,16 +286,31 @@ class FasterWhisperProvider:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self._model: Any = None
+        self._resolved_device: str | None = None
+        self._resolved_compute_type: str | None = None
         self._lock = threading.Lock()
+
+    def _runtime_target(self) -> tuple[str, str]:
+        if self._resolved_device and self._resolved_compute_type:
+            return self._resolved_device, self._resolved_compute_type
+        return _resolve_whisper_runtime(
+            self.settings.voice_whisper_device,
+            self.settings.voice_whisper_compute_type,
+        )
 
     def available(self) -> tuple[bool, str]:
         if importlib.util.find_spec("faster_whisper") is None:
             return False, "faster_whisper is not installed (install with `pip install -e .[voice]`)"
+        device, compute_type = self._runtime_target()
+        mode = (
+            f"auto -> {device}/{compute_type}"
+            if self.settings.voice_whisper_device.strip().lower() == "auto"
+            or self.settings.voice_whisper_compute_type.strip().lower() == "auto"
+            else f"{device}/{compute_type}"
+        )
         return (
             True,
-            f"model={self.settings.voice_whisper_model} "
-            f"({self.settings.voice_whisper_device}/{self.settings.voice_whisper_compute_type}; "
-            "downloads on first use)",
+            f"model={self.settings.voice_whisper_model} ({mode}; downloads on first use)",
         )
 
     def _get_model(self) -> Any:
@@ -282,15 +325,52 @@ class FasterWhisperProvider:
                 raise STTError("stt_unavailable", f"faster_whisper could not be imported: {exc}", 503) from exc
             download_root = self.settings.resolved_whisper_download_root
             download_root.mkdir(parents=True, exist_ok=True)
+            configured_device = (self.settings.voice_whisper_device or "auto").strip().lower()
+            device, compute_type = _resolve_whisper_runtime(
+                self.settings.voice_whisper_device,
+                self.settings.voice_whisper_compute_type,
+            )
             try:
                 self._model = WhisperModel(
                     self.settings.voice_whisper_model,
-                    device=self.settings.voice_whisper_device,
-                    compute_type=self.settings.voice_whisper_compute_type,
+                    device=device,
+                    compute_type=compute_type,
                     cpu_threads=self.settings.voice_whisper_cpu_threads,
                     download_root=str(download_root),
                 )
+                self._resolved_device = device
+                self._resolved_compute_type = compute_type
             except Exception as exc:  # noqa: BLE001
+                if configured_device == "auto" and device == "cuda":
+                    logger.warning(
+                        "faster_whisper_cuda_fallback_to_cpu",
+                        extra={"error": str(exc)[:300]},
+                    )
+                    fallback_compute = (
+                        "int8"
+                        if (self.settings.voice_whisper_compute_type or "auto").strip().lower() == "auto"
+                        else self.settings.voice_whisper_compute_type
+                    )
+                    try:
+                        self._model = WhisperModel(
+                            self.settings.voice_whisper_model,
+                            device="cpu",
+                            compute_type=fallback_compute,
+                            cpu_threads=self.settings.voice_whisper_cpu_threads,
+                            download_root=str(download_root),
+                        )
+                        self._resolved_device = "cpu"
+                        self._resolved_compute_type = fallback_compute
+                        return self._model
+                    except Exception as cpu_exc:  # noqa: BLE001
+                        logger.warning(
+                            "faster_whisper_load_failed",
+                            extra={"error": str(cpu_exc)[:300]},
+                        )
+                        raise STTError(
+                            "model_load_failed",
+                            "faster-whisper model could not be loaded. See server logs for details.",
+                        ) from cpu_exc
                 logger.warning("faster_whisper_load_failed", extra={"error": str(exc)[:300]})
                 raise STTError(
                     "model_load_failed",
