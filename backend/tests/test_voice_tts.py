@@ -185,7 +185,7 @@ def test_status_local_disclosure_and_remote_disclosure(tmp_path) -> None:
     assert "never written to disk" in status["disclosure"]
     assert status["modes"] == ["ptt", "live"]
     assert status["languages"] == ["en", "te", "tenglish"]
-    assert status["stt"]["routes"]["en"] == ["tinyasr", "faster_whisper"]
+    assert status["stt"]["routes"]["en"] == ["faster_whisper", "tinyasr"]
     assert status["stt"]["routes"]["te"] == ["tinyasr", "faster_whisper"]
     assert status["stt"]["routes"]["tenglish"] == ["faster_whisper"]
     assert status["tts"]["routes"] == {"en": ["moonshine_tts", "piper_en"], "te": ["piper_te"]}

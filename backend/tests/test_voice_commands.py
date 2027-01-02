@@ -72,14 +72,14 @@ def test_voice_create_task_help_unknown_and_validation(tmp_path: Path) -> None:
             assert ready["raw_audio_stored"] is False
             assert ready["remote_processing"] is False
             assert "locally" in ready["disclosure"]
-            assert ready["stt_route"] == ["tinyasr", "faster_whisper"]
+            assert ready["stt_route"] == ["faster_whisper", "tinyasr"]
 
             # help: no side effects
             help_events = run_ptt_transcript(ws, env, "help")
             final = [e for e in help_events if e["type"] == "transcript.final"][-1]
             result = help_events[-1]
             assert final["text"] == "help" and final["unclear"] is False
-            assert final["provider"] == "tinyasr"
+            assert final["provider"] == "faster_whisper"
             assert final["processing_location"] == "local"
             assert result["type"] == "command.result" and result["ok"] is True
             assert result["intent"] == "help"

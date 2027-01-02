@@ -288,7 +288,7 @@ def run_ptt_transcript(
     env: FakeVoiceEnv,
     text: str,
     *,
-    provider: str = "tinyasr",
+    provider: str = "faster_whisper",
     audio_ms: int = 128,
     consume_idle: bool = True,
 ) -> list[dict[str, Any]]:

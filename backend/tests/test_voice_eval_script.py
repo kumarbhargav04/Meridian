@@ -59,12 +59,19 @@ def test_engine_fingerprint_tracks_model_configuration(tmp_path: Path) -> None:
     base = Settings(data_dir=tmp_path)
     assert ve.engine_fingerprint("tinyasr", "en", base) == "en-es-it-pt:offline=0"
     assert ve.engine_fingerprint("tinyasr", "te", base) == "ta-te-kn-ml:offline=0"
-    assert ve.engine_fingerprint("faster_whisper", "te", base) == "base:cpu:int8"
+    assert ve.engine_fingerprint("faster_whisper", "te", base) == "base:cpu:int8:beam=1:threads=0"
     assert ve.engine_fingerprint("moonshine", "en", base) == "tiny_streaming"
 
     changed = Settings(data_dir=tmp_path, voice_whisper_model="small")
     assert ve.engine_fingerprint("faster_whisper", "te", changed) != ve.engine_fingerprint(
         "faster_whisper", "te", base
+    )
+    changed_decode = Settings(
+        data_dir=tmp_path, voice_whisper_beam_size=5, voice_whisper_cpu_threads=8
+    )
+    assert (
+        ve.engine_fingerprint("faster_whisper", "te", changed_decode)
+        == "base:cpu:int8:beam=5:threads=8"
     )
     changed_arch = Settings(data_dir=tmp_path, voice_moonshine_model_arch="base_streaming")
     assert ve.engine_fingerprint("moonshine", "en", changed_arch) == "base_streaming"

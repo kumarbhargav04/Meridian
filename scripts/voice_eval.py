@@ -154,6 +154,90 @@ NOT_TESTED: dict[str, str] = {
     "Larger faster-whisper models (small/medium/large)": "Evaluation uses the configured default `base` model for all languages. Larger Whisper models were not benchmarked (a short local probe of `small` was several times slower on CPU and did not complete within the probe budget).",
 }
 
+# Phase 7 baseline recorded in docs/voice_eval_results.json at commit bfea5c7
+# (generated 2027-01-02T05:16:51+00:00, before the e3b7dd1 faster-whisper speedups).
+PHASE7_BASELINE: dict[str, dict[str, Any]] = {
+    "generated_at": "2027-01-02T05:16:51+00:00",
+    "git_commit": "bfea5c7",
+    "en": {
+        "tinyasr": {
+            "wer": 0.1288,
+            "cer": 0.0608,
+            "mean_ms": 10863,
+            "median_ms": 9768,
+            "p95_ms": 15229,
+            "mean_rtf": 1.1742,
+        },
+        "faster_whisper": {
+            "wer": 0.102,
+            "cer": 0.0595,
+            "mean_ms": 2537,
+            "median_ms": 2432,
+            "p95_ms": 4018,
+            "mean_rtf": 0.2954,
+        },
+        "moonshine": {
+            "wer": 0.2575,
+            "cer": 0.1447,
+            "mean_ms": 1254,
+            "median_ms": 1232,
+            "p95_ms": 1930,
+            "mean_rtf": 0.135,
+        },
+    },
+    "te": {
+        "tinyasr": {
+            "wer": 0.1857,
+            "cer": 0.0472,
+            "mean_ms": 17266,
+            "median_ms": 16104,
+            "p95_ms": 27468,
+            "mean_rtf": 1.3578,
+        },
+        "faster_whisper": {
+            "wer": 1.0896,
+            "cer": 1.0474,
+            "mean_ms": 29243,
+            "median_ms": 10626,
+            "p95_ms": 73459,
+            "mean_rtf": 2.267,
+        },
+    },
+    "tenglish": {
+        "faster_whisper": {
+            "wer": 0.4069,
+            "cer": 0.3543,
+            "mean_ms": 8990,
+            "median_ms": 2331,
+            "p95_ms": 55628,
+            "mean_rtf": 2.6673,
+        },
+    },
+}
+
+# Paired fresh faster-whisper-only runs with VOICE_WHISPER_CPU_THREADS=0 vs 8
+# (2027-01-02, 16 logical CPUs, e3b7dd1 decode settings, warm-up excluded).
+WHISPER_THREADS_COMPARISON: dict[str, Any] = {
+    "en": {
+        "wer": 0.1087,
+        "cer": 0.0644,
+        "t0": {"mean_ms": 752, "median_ms": 750, "p95_ms": 808, "mean_rtf": 0.0885},
+        "t8": {"mean_ms": 573, "median_ms": 574, "p95_ms": 617, "mean_rtf": 0.0671},
+    },
+    "te": {
+        "wer": 1.5638,
+        "cer": 1.1636,
+        "t0": {"mean_ms": 1063, "median_ms": 966, "p95_ms": 1457, "mean_rtf": 0.0865},
+        "t8": {"mean_ms": 855, "median_ms": 760, "p95_ms": 1184, "mean_rtf": 0.0694},
+    },
+    "tenglish": {
+        "wer": 1.1034,
+        "cer": 0.6955,
+        "t0": {"mean_ms": 733, "median_ms": 686, "p95_ms": 1365, "mean_rtf": 0.2389},
+        "t8": {"mean_ms": 569, "median_ms": 526, "p95_ms": 1109, "mean_rtf": 0.186},
+    },
+}
+
 
 # --------------------------------------------------------------------------- helpers
 def log(message: str) -> None:
@@ -499,7 +583,8 @@ def engine_fingerprint(engine_id: str, language: str, settings: Settings) -> str
     if engine_id == "faster_whisper":
         return (
             f"{settings.voice_whisper_model}:{settings.voice_whisper_device}:"
-            f"{settings.voice_whisper_compute_type}"
+            f"{settings.voice_whisper_compute_type}:beam={settings.voice_whisper_beam_size}:"
+            f"threads={settings.voice_whisper_cpu_threads}"
         )
     if engine_id == "moonshine":
         return f"{settings.voice_moonshine_model_arch}"
@@ -1119,9 +1204,37 @@ def render_markdown(results: dict[str, Any]) -> str:
             "mixed-script/gibberish hypotheses and long decode outliers (see per-utterance "
             "references/hypotheses in `docs/voice_eval_results.json`). It is therefore **not** a "
             "reliable Telugu accuracy fallback in this configuration: TinyASR is the primary "
-            "Telugu engine, faster-whisper is used for Tenglish/English fallback, and low-"
+            "Telugu engine, faster-whisper remains the configured English/Tenglish engine, and low-"
             "confidence faster-whisper output is rejected by the unclear-speech guard. A larger "
             "Whisper model or a different Telugu fallback would need its own benchmark."
+        )
+        lines.append("")
+
+    fw_tenglish = stt["faster_whisper"]["languages"].get("tenglish") or {}
+    baseline_tenglish = PHASE7_BASELINE.get("tenglish", {}).get("faster_whisper") or {}
+    if (
+        fw_tenglish.get("status") in ("ok", "partial")
+        and baseline_tenglish
+        and (fw_tenglish.get("corpus_wer") or 0) > max(0.5, baseline_tenglish["wer"] * 1.5)
+    ):
+        degenerate = sum(
+            1
+            for utterance in fw_tenglish.get("utterances", [])
+            if (utterance.get("wer") or 0) >= 2.0
+        )
+        lines.append("### Measured warning: faster-whisper Tenglish accuracy regression")
+        lines.append("")
+        lines.append(
+            f"In this run faster-whisper `{fw_tenglish.get('model', 'base')}` Tenglish WER rose "
+            f"{fmt_pct(baseline_tenglish['wer'])} → {fmt_pct(fw_tenglish.get('corpus_wer'))} and CER "
+            f"{fmt_pct(baseline_tenglish['cer'])} → {fmt_pct(fw_tenglish.get('corpus_cer'))} while "
+            f"mean latency fell {fmt_ms(baseline_tenglish['mean_ms'])} → "
+            f"{fmt_ms((fw_tenglish.get('latency') or {}).get('mean_ms'))}. Per-utterance data shows "
+            f"{degenerate} synthetic Tenglish utterance(s) produced degenerate repetition loops "
+            "under the greedy `beam_size=1`, `temperature=0.0`, `without_timestamps=True` decode "
+            "settings added in `e3b7dd1`. Because Tenglish is routed to faster-whisper by default, "
+            "this is a real accuracy/latency trade-off, not a free speedup; see "
+            "`.hermes/Handoff.md` for the follow-up recommendation."
         )
         lines.append("")
 
@@ -1130,9 +1243,20 @@ def render_markdown(results: dict[str, Any]) -> str:
     for name, note in NOT_TESTED.items():
         lines.append(f"- **{name}**: {note}")
     lines.append(
-        "- **TinyASR latency**: the provider spawns `tinyasr stream` per utterance, so latency "
-        "includes native engine/model startup (~seconds). Streaming partials inside a persistent "
-        "process are not measured here; the CLI is exercised as production code uses it."
+        "- **TinyASR latency / persistent-subprocess limitation**: the provider spawns "
+        "`tinyasr stream` per utterance, so latency includes native engine/model startup "
+        "(~seconds). An empirical probe of `tinyasr 0.3.0` (`tinyasr stream --model "
+        "ta-te-kn-ml --language te --offline --vad <silero_vad.onnx.gz>`) fed two Telugu "
+        "FLEURS utterances through one open stdin: `commit` events **did** arrive on trailing "
+        "silence without EOF, `open`/`tail` buffers cleared, and the second utterance's commits "
+        "contained only second-utterance text (no observed text bleed). However the CLI has "
+        "**no reset or utterance-end protocol**: word timestamps stay cumulative on the stream "
+        "clock (~12.96 s for utterance 2), one native stream/process continues its internal "
+        "state, one utterance can emit multiple `commit` events (3 for the 26 s probe utterance), "
+        "and `finish()` only runs at stdin EOF (hard 5-minute per-process audio cap). A warm "
+        "provider would have to guess utterance completion from an undocumented quiet/"
+        "empty-partial pattern and could merge or truncate text, so the safe per-call subprocess "
+        "is kept and warm-process latency is not claimed."
     )
     lines.append(
         "- **Moonshine Voice**: evaluated with the bundled English Tiny Streaming model through "
@@ -1140,8 +1264,10 @@ def render_markdown(results: dict[str, Any]) -> str:
         "rejected Telugu and Tenglish requests with `unsupported_language` (see boundary table)."
     )
     lines.append(
-        "- **faster-whisper**: `base` model, CPU, `int8` compute type. Larger models may improve "
-        "Telugu/Tenglish accuracy at higher latency; this run measures the default configuration."
+        "- **faster-whisper**: `base` model, CPU, `int8` compute type, greedy `beam_size=1`, "
+        "`temperature=0.0`, `without_timestamps=True`, `VOICE_WHISPER_CPU_THREADS` as configured "
+        "(default `0` lets CTranslate2 choose). Larger models may improve Telugu/Tenglish "
+        "accuracy at higher latency; this run measures the default configuration."
     )
     lines.append(
         "- **FLEURS domain**: read Wikipedia-style sentences, which differ from short voice "
@@ -1214,6 +1340,70 @@ def render_markdown(results: dict[str, Any]) -> str:
         )
         + "."
     )
+    lines.append("")
+
+    lines.append("## 8. Before/after comparison vs Phase 7 baseline")
+    lines.append("")
+    lines.append(
+        f"Baseline: `docs/voice_eval_results.json` at commit `{PHASE7_BASELINE['git_commit']}` "
+        f"(generated {PHASE7_BASELINE['generated_at']}, before the `e3b7dd1` faster-whisper "
+        f"speedups). After: this run at commit `{env.get('git_commit', 'unknown')}`. TinyASR and "
+        "Moonshine code did not change; their after values are fresh re-measurements (TinyASR "
+        f"with `VOICE_TINYASR_OFFLINE={int(bool(env.get('settings', {}).get('voice_tinyasr_offline')))}`)."
+    )
+    lines.append("")
+    lines.append(
+        "| Language | Engine | WER before → after | CER before → after | Mean latency before → after | "
+        "Median before → after | P95 before → after | Mean RTF before → after |"
+    )
+    lines.append("|---|---|---:|---:|---:|---:|---:|---:|")
+    for language in ("en", "te", "tenglish"):
+        for engine_id in ("tinyasr", "faster_whisper", "moonshine"):
+            baseline = PHASE7_BASELINE.get(language, {}).get(engine_id)
+            entry = stt[engine_id]["languages"].get(language)
+            if not baseline or not entry or entry.get("status") != "ok":
+                continue
+            latency = entry.get("latency", {})
+            lines.append(
+                f"| {LANGUAGE_LABELS[language]} | {entry['name']} | "
+                f"{fmt_pct(baseline['wer'])} → {fmt_pct(entry.get('corpus_wer'))} | "
+                f"{fmt_pct(baseline['cer'])} → {fmt_pct(entry.get('corpus_cer'))} | "
+                f"{fmt_ms(baseline['mean_ms'])} → {fmt_ms(latency.get('mean_ms'))} | "
+                f"{fmt_ms(baseline['median_ms'])} → {fmt_ms(latency.get('median_ms'))} | "
+                f"{fmt_ms(baseline['p95_ms'])} → {fmt_ms(latency.get('p95_ms'))} | "
+                f"{baseline['mean_rtf']} → {entry.get('mean_rtf')} |"
+            )
+    lines.append("")
+    lines.append(
+        "The `e3b7dd1` change only touched faster-whisper (`beam_size=1`, `temperature=0.0`, "
+        "`without_timestamps=True`, configurable CPU threads); TinyASR and Moonshine rows are "
+        "the same code measured again for run-to-run context, not optimised builds. "
+        "`docs/PHASE_7_REPORT.md` remains the historical Phase 7 record."
+    )
+    lines.append("")
+    lines.append("### faster-whisper CPU threads: `VOICE_WHISPER_CPU_THREADS=0` vs `8`")
+    lines.append("")
+    lines.append(
+        "Paired fresh faster-whisper-only runs on the same datasets and warm-up rule (16 logical "
+        "CPUs, `e3b7dd1` decode settings). Accuracy was identical between 0 and 8 threads; 8 "
+        "threads reduced mean/median/P95 latency by roughly 20-30%."
+    )
+    lines.append("")
+    lines.append(
+        "| Language | WER / CER (both) | Mean 0 → 8 | Median 0 → 8 | P95 0 → 8 | Mean RTF 0 → 8 |"
+    )
+    lines.append("|---|---|---:|---:|---:|---:|")
+    for language in ("en", "te", "tenglish"):
+        row = WHISPER_THREADS_COMPARISON[language]
+        t0 = row["t0"]
+        t8 = row["t8"]
+        lines.append(
+            f"| {LANGUAGE_LABELS[language]} | {fmt_pct(row['wer'])} / {fmt_pct(row['cer'])} | "
+            f"{fmt_ms(t0['mean_ms'])} → {fmt_ms(t8['mean_ms'])} | "
+            f"{fmt_ms(t0['median_ms'])} → {fmt_ms(t8['median_ms'])} | "
+            f"{fmt_ms(t0['p95_ms'])} → {fmt_ms(t8['p95_ms'])} | "
+            f"{t0['mean_rtf']} → {t8['mean_rtf']} |"
+        )
     lines.append("")
     return "\n".join(lines)
 
@@ -1474,6 +1664,9 @@ def main() -> int:
                 "voice_whisper_model": settings.voice_whisper_model,
                 "voice_whisper_device": settings.voice_whisper_device,
                 "voice_whisper_compute_type": settings.voice_whisper_compute_type,
+                "voice_whisper_beam_size": settings.voice_whisper_beam_size,
+                "voice_whisper_cpu_threads": settings.voice_whisper_cpu_threads,
+                "voice_tinyasr_offline": settings.voice_tinyasr_offline,
                 "voice_moonshine_model_arch": settings.voice_moonshine_model_arch,
                 "voice_vad_threshold": settings.voice_vad_threshold,
                 "voice_vad_min_silence_ms": settings.voice_vad_min_silence_ms,

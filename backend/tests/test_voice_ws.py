@@ -49,7 +49,7 @@ def test_voice_status_and_synthesize_api(tmp_path: Path) -> None:
         assert body["modes"] == ["ptt", "live"]
         assert body["languages"] == ["en", "te", "tenglish"]
         assert body["stt"]["routes"] == {
-            "en": ["tinyasr", "faster_whisper"],
+            "en": ["faster_whisper", "tinyasr"],
             "te": ["tinyasr", "faster_whisper"],
             "tenglish": ["faster_whisper"],
         }
@@ -143,7 +143,7 @@ def test_default_voice_service_status_does_not_load_models(tmp_path: Path) -> No
         assert body["enabled"] is True
         assert body["raw_audio_stored"] is False
         assert body["processing_location"] == "local"
-        assert body["stt"]["routes"]["en"] == ["tinyasr", "faster_whisper"]
+        assert body["stt"]["routes"]["en"] == ["faster_whisper", "tinyasr"]
         assert body["tts"]["routes"]["te"] == ["piper_te"]
         assert isinstance(body["vad"]["available"], bool)
         # status only inspects installation, it must not download/create model dirs
@@ -251,7 +251,7 @@ def test_ws_ptt_unclear_speech_never_changes_task_state(tmp_path: Path) -> None:
             "/api/tasks", json={"prompt": "Keep state intact", "auto_start": False}
         ).json()
         task_id = task["id"]
-        stt = env.stt["tinyasr"]
+        stt = env.stt["faster_whisper"]
         events_before = client.get(f"/api/tasks/{task_id}/events").json()["events"]
 
         with client.websocket_connect("/api/voice/ws") as ws:
@@ -326,7 +326,7 @@ def test_ws_mute_stop_cancel_and_interrupt_controls(tmp_path: Path) -> None:
             "/api/tasks", json={"prompt": "Interrupt target", "auto_start": False}
         ).json()
         task_id = task["id"]
-        stt = env.stt["tinyasr"]
+        stt = env.stt["faster_whisper"]
 
         # --- mute and stop in push-to-talk
         with client.websocket_connect("/api/voice/ws") as ws:
@@ -408,7 +408,7 @@ def test_ws_mute_stop_cancel_and_interrupt_controls(tmp_path: Path) -> None:
 
 def test_ws_live_streaming_partial_segmentation_and_stop(tmp_path: Path) -> None:
     with voice_app(tmp_path) as (client, env, _stub, _browser, _app):
-        stt = env.stt["tinyasr"]
+        stt = env.stt["faster_whisper"]
         with client.websocket_connect("/api/voice/ws") as ws:
             ready = start_session(ws, mode="live", language="en")
             assert ready["mode"] == "live"
@@ -421,7 +421,7 @@ def test_ws_live_streaming_partial_segmentation_and_stop(tmp_path: Path) -> None
             partial_events = collect_until(ws, "transcript.partial")
             partial = partial_events[-1]
             assert partial["text"] == "partial hello"
-            assert partial["provider"] == "tinyasr"
+            assert partial["provider"] == "faster_whisper"
             assert partial["processing_location"] == "local"
             assert any(e["type"] == "status" and e["status"] == "speech" for e in partial_events)
             assert len(stt.calls) == 1
@@ -569,7 +569,7 @@ def test_ws_vad_fallback_remote_disclosure_and_max_length(tmp_path: Path) -> Non
     with voice_app(tmp_path / "vad", env=failing_env) as (client, env, _stub, _browser, _app):
         with client.websocket_connect("/api/voice/ws") as ws:
             start_session(ws, mode="ptt")
-            env.stt["tinyasr"].texts.append("help")
+            env.stt["faster_whisper"].texts.append("help")
             ws.send_json({"type": "audio.start"})
             collect_until(ws, "status")
             ws.send_json({"type": "audio.chunk", "pcm": b64(speech_pcm(128))})
@@ -587,7 +587,7 @@ def test_ws_vad_fallback_remote_disclosure_and_max_length(tmp_path: Path) -> Non
             assert status.get("vad_available") is False and status.get("vad_fallback") is True
 
             # a second utterance does not repeat the fallback notice
-            env.stt["tinyasr"].texts.append("help")
+            env.stt["faster_whisper"].texts.append("help")
             ws.send_json({"type": "audio.start"})
             collect_until(ws, "status")
             ws.send_json({"type": "audio.chunk", "pcm": b64(speech_pcm(128))})
@@ -598,8 +598,8 @@ def test_ws_vad_fallback_remote_disclosure_and_max_length(tmp_path: Path) -> Non
 
     # --- remote provider disclosure in session.ready, transcript and status
     remote_env = FakeVoiceEnv()
-    remote_env.stt["tinyasr"].descriptor = ProviderDescriptor(
-        id="tinyasr",
+    remote_env.stt["faster_whisper"].descriptor = ProviderDescriptor(
+        id="faster_whisper",
         name="Remote Fake STT",
         kind="stt",
         languages=["en", "te"],
@@ -617,7 +617,7 @@ def test_ws_vad_fallback_remote_disclosure_and_max_length(tmp_path: Path) -> Non
             assert ready["remote_processing"] is True
             assert "Remote processing" in ready["disclosure"]
             assert ready["raw_audio_stored"] is False
-            env.stt["tinyasr"].texts.append("help")
+            env.stt["faster_whisper"].texts.append("help")
             ws.send_json({"type": "audio.start"})
             collect_until(ws, "status")
             ws.send_json({"type": "audio.chunk", "pcm": b64(speech_pcm(128))})
@@ -638,7 +638,7 @@ def test_ws_vad_fallback_remote_disclosure_and_max_length(tmp_path: Path) -> Non
         _browser,
         _app,
     ):
-        env.stt["tinyasr"].texts.append("help")
+        env.stt["faster_whisper"].texts.append("help")
         with client.websocket_connect("/api/voice/ws") as ws:
             start_session(ws, mode="ptt")
             ws.send_json({"type": "audio.start"})
@@ -651,7 +651,7 @@ def test_ws_vad_fallback_remote_disclosure_and_max_length(tmp_path: Path) -> Non
             command_events = collect_until(ws, "command.result")
             assert command_events[-1]["ok"] is True
             # only the truncated audio (4800 bytes) was sent to STT
-            assert env.stt["tinyasr"].calls[0]["bytes"] == 4800
+            assert env.stt["faster_whisper"].calls[0]["bytes"] == 4800
             assert collect_until(ws, "status")[-1]["status"] == "idle"
 
 
