@@ -21,6 +21,17 @@ dev = [
     "pytest>=8",
     "pytest-asyncio>=0.24",
 ]
+# Optional heavy local voice stack (Phase 7). The TinyASR CLI is installed separately:
+#   uv tool install --python 3.12 tinyasr
+voice = [
+    "faster-whisper>=1.2",
+    "moonshine-voice>=0.1.6",
+    "piper-tts>=1.9",
+    "silero-vad>=6",
+    "numpy>=1.26",
+    "onnxruntime>=1.18",
+    "torch>=2.2",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

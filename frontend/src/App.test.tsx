@@ -2,13 +2,14 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App, sections } from './App';
-import { defaultSettings, healthyResponse, jsonResponse } from './test/fixtures';
+import { defaultSettings, healthyResponse, jsonResponse, voiceStatus } from './test/fixtures';
 
 function mockApi() {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url === '/api/health') return Promise.resolve(jsonResponse(healthyResponse));
     if (url === '/api/settings') return Promise.resolve(jsonResponse(defaultSettings));
+    if (url === '/api/voice/status') return Promise.resolve(jsonResponse(voiceStatus));
     if (url.startsWith('/api/tasks')) return Promise.resolve(jsonResponse({ tasks: [], counts: { total: 0 } }));
     return Promise.resolve(jsonResponse({ detail: 'not found' }, 404));
   });
@@ -82,14 +83,16 @@ describe('App shell', () => {
     expect(screen.queryByText(/not implemented yet/i)).not.toBeInTheDocument();
   });
 
-  it('shows honest roadmap placeholders for unbuilt sections without fake controls', async () => {
+  it('navigates to the real Voice Assistant page', async () => {
     mockApi();
     render(<App />);
     await userEvent.click(screen.getByRole('button', { name: 'Voice Assistant' }));
     expect(await screen.findByRole('heading', { name: 'Voice Assistant' })).toBeInTheDocument();
-    expect(screen.getByText(/not implemented yet/i)).toBeInTheDocument();
-    expect(screen.getByText(/Planned · Phase 7/)).toBeInTheDocument();
-    expect(screen.queryAllByRole('textbox')).toHaveLength(0);
+    expect(screen.queryByText(/not implemented yet/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Planned · Phase 7/)).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Connect voice session' })).toBeInTheDocument();
+    expect(screen.getAllByText(/Voice is processed locally/i).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Phase 7 · Voice Assistant/)).toBeInTheDocument();
   });
 
   it('dashboard renders the real system snapshot from the API', async () => {

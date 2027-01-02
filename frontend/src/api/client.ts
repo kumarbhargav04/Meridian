@@ -369,6 +369,97 @@ export interface TaskEvidenceResponse {
   report_markdown: string | null;
 }
 
+// Phase 7: voice status, synthesis and WebSocket session protocol
+
+export type VoiceLanguage = 'en' | 'te' | 'tenglish';
+export type VoiceMode = 'ptt' | 'live';
+
+export interface VoiceProviderInfo {
+  id: string;
+  name: string;
+  kind: string;
+  languages: string[];
+  licence: string;
+  processing_location: string;
+  description: string;
+  available: boolean;
+  detail: string;
+  route?: string[];
+}
+
+export interface VoiceStatusResponse {
+  enabled: boolean;
+  available: boolean;
+  processing_location: string;
+  remote_processing: boolean;
+  remote_processing_possible: boolean;
+  raw_audio_stored: boolean;
+  disclosure: string;
+  disclosure_by_language: Record<VoiceLanguage, string>;
+  modes: VoiceMode[];
+  languages: VoiceLanguage[];
+  stt: {
+    routes: Record<VoiceLanguage, string[]>;
+    providers: VoiceProviderInfo[];
+  };
+  tts: {
+    routes: Record<string, string[]>;
+    providers: VoiceProviderInfo[];
+  };
+  vad: {
+    id: string;
+    name: string;
+    licence: string;
+    available: boolean;
+    detail: string;
+    frame_ms: number;
+    threshold: number;
+    min_silence_ms: number;
+  };
+  limits: {
+    max_tts_chars: number;
+    max_utterance_seconds: number;
+    interim_interval_ms: number;
+    min_confidence: number;
+  };
+  evaluation?: {
+    report?: string;
+    results_file?: string;
+    note?: string;
+  };
+}
+
+export interface VoiceSegmentInfo {
+  language: string;
+  text: string;
+  provider: string;
+  latency_ms: number;
+  sample_rate: number;
+  duration_ms: number;
+}
+
+export interface VoiceSynthesizeResponse {
+  text: string;
+  language: string;
+  provider: string;
+  sample_rate: number;
+  audio_format: string;
+  pcm_base64: string;
+  duration_ms: number;
+  latency_ms: number;
+  processing_location: string;
+  fallback_used: boolean;
+  segments: VoiceSegmentInfo[];
+  elapsed_ms?: number;
+  session_id?: string;
+}
+
+export function voiceWebSocketUrl(): string {
+  const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
+  // The dev server proxies /api (including WebSockets) to the FastAPI backend.
+  return `${scheme}://${window.location.host}/api/voice/ws`;
+}
+
 export class ApiError extends Error {
   status: number;
 
@@ -390,7 +481,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         ...(init?.headers ?? {}),
       },
     });
-  } catch {
+  } catch (err) {
+    if (
+      init?.signal?.aborted ||
+      (err instanceof DOMException && err.name === 'AbortError')
+    ) {
+      throw new DOMException('The request was aborted.', 'AbortError');
+    }
     throw new ApiError('Cannot reach the Meridian backend. Is it running on port 8000?', 0);
   }
 
@@ -411,10 +508,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-function post<T>(path: string, body?: unknown): Promise<T> {
+function post<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   return request<T>(path, {
     method: 'POST',
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    ...(signal ? { signal } : {}),
   });
 }
 
@@ -500,4 +598,9 @@ export const api = {
     request<TaskResultsResponse>(`/api/tasks/${encodeURIComponent(taskId)}/results`),
   getTaskEvidence: (taskId: string) =>
     request<TaskEvidenceResponse>(`/api/tasks/${encodeURIComponent(taskId)}/evidence`),
+
+  // Voice (Phase 7)
+  getVoiceStatus: () => request<VoiceStatusResponse>('/api/voice/status'),
+  synthesizeSpeech: (text: string, language: VoiceLanguage = 'en', signal?: AbortSignal) =>
+    post<VoiceSynthesizeResponse>('/api/voice/synthesize', { text, language }, signal),
 };

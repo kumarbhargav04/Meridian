@@ -13,13 +13,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from meridian.api import routes_browser, routes_health, routes_settings, routes_tasks
+from meridian.api import routes_browser, routes_health, routes_settings, routes_tasks, routes_voice
 from meridian.core.config import REPO_ROOT, Settings, get_settings
 from meridian.core.logging import configure_logging, get_logger, log_context, log_extra
 from meridian.core.redaction import redact
 from meridian.db.session import build_engine, build_session_factory, run_migrations
 from meridian.engine_client.process import EngineStartError, EngineSupervisor
 from meridian.tasks.runner import TaskRunner
+from meridian.voice.service import VoiceService, build_voice_service
 
 logger = get_logger("meridian.http")
 
@@ -48,6 +49,7 @@ def create_app(
     nim_transport: object | None = None,
     browser_provider: object | None = None,
     research_transport: object | None = None,
+    voice_backend: object | None = None,
 ) -> FastAPI:
     """Build the FastAPI app.
 
@@ -55,7 +57,9 @@ def create_app(
     injected into the task runner: an `httpx.AsyncBaseTransport` for deterministic NIM
     stub responses, an engine-client stand-in for API flow tests that do not need to
     launch Chrome, and an `httpx.AsyncBaseTransport` for deterministic source-adapter
-    responses (Phase 5).
+    responses (Phase 5). `voice_backend` is a test-only hook: either a `VoiceService`
+    instance or a factory `(settings, runner, session_factory) -> VoiceService` used to
+    inject deterministic fake STT/TTS/VAD providers.
     """
     settings = settings or get_settings()
     configure_logging(settings.log_level)
@@ -88,6 +92,20 @@ def create_app(
         )
         app.state.tasks = runner
         await runner.start()
+        if voice_backend is None:
+            app.state.voice = build_voice_service(settings, runner, app.state.session_factory)
+        elif callable(voice_backend) and not isinstance(voice_backend, VoiceService):
+            app.state.voice = voice_backend(settings, runner, app.state.session_factory)
+        elif isinstance(voice_backend, VoiceService):
+            if voice_backend.commands is None:
+                from meridian.voice.commands import VoiceCommandExecutor
+
+                voice_backend.runner = runner
+                voice_backend.session_factory = app.state.session_factory
+                voice_backend.commands = VoiceCommandExecutor(runner, app.state.session_factory)
+            app.state.voice = voice_backend
+        else:  # pragma: no cover - defensive test hook misuse
+            raise TypeError("voice_backend must be a VoiceService or a factory callable")
         logger.info(
             "backend_started",
             extra=log_extra(env=settings.app_env, port=settings.backend_port, data_dir=str(settings.data_dir)),
@@ -153,6 +171,7 @@ def create_app(
     app.include_router(routes_settings.router, prefix="/api")
     app.include_router(routes_tasks.router, prefix="/api")
     app.include_router(routes_browser.router, prefix="/api")
+    app.include_router(routes_voice.router, prefix="/api")
 
     @app.get("/api", include_in_schema=False)
     async def api_root() -> dict[str, str]:

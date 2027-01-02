@@ -480,7 +480,7 @@ async def test_reddit_post_fetches_json_with_descriptive_user_agent(tmp_path: Pa
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        assert request.url.path == "/r/Python/comments/abc123/fixture_post.json"
+        assert request.url.path == "/r/Python/comments/abc123.json"
         return json_response(
             request,
             [

@@ -2,7 +2,57 @@
 
 All notable changes per phase. Dates are UTC+5:30 local session dates.
 
-## [Phase 6] — 2027-01-01 — Extraction and Verification
+## [Phase 7] - 2027-01-02 - Voice
+### Added
+- `backend/meridian/voice/` package: script/style detection + TTS segmentation + unclear-speech
+  assessment (`text.py`), PCM/WAV/resampling helpers (`audio.py`), Silero VAD wrapper +
+  `VadSegmenter` (`vad.py`), Telegram TinyASR/faster-whisper/Moonshine STT providers + router
+  (`stt.py`), Moonshine TTS/Piper providers + TTS service with cancellable async path
+  (`tts.py`), `VoiceService` status/disclosure/synthesis (`service.py`), deterministic voice
+  command parser/executor through the shared `TaskRunner`/approvals (`commands.py`), and
+  WebSocket session state machine (`session.py`).
+- APIs: `GET /api/voice/status`, `POST /api/voice/synthesize`, `WS /api/voice/ws` (Origin
+  allow-list, validation, clean close, PTT + live streaming, mute/stop/cancel/interrupt/speak,
+  live transcript partial/final/unclear, no raw audio persisted, no transcript/audio in audit).
+- `VOICE_*` settings + resolved model paths, `backend[voice]` optional extras, CSP/Permissions-
+  Policy voice support, Vite WS proxy.
+- Frontend Voice Assistant page + browser audio pipeline (AudioWorklet capture with
+  ScriptProcessor fallback, in-memory Web Audio playback, PCM16 streaming resampler,
+  interrupt/cancel aborting in-flight REST synthesis, real provider/licence/disclosure tables,
+  listening status, transcript/timeline); placeholder removed, footer Phase 7.
+- Evaluation tooling/outputs: `scripts/voice_setup.ps1` (pinned SHA-256 TinyASR/Piper models,
+  provider caches, FLEURS data), `scripts/voice_eval.py` (resumable fingerprinted cache, path
+  sanitisation), `docs/VOICE_EVALUATION.md`, `docs/voice_eval_results.json` - 30 FLEURS EN +
+  30 FLEURS TE human utterances + 30 clearly labelled synthetic Tenglish utterances; TinyASR
+  EN WER 12.88% / TE 18.57% (primary EN/TE), faster-whisper base EN 10.20% / TE 108.96%
+  (documented warning) / Tenglish 40.69%, Moonshine EN 25.75% (TE/Tenglish rejected as
+  unsupported); TTS Moonshine 2,158 ms / Piper en 108 ms / Piper te 94 ms warm, routes 2,134 /
+  96 / 2,413 ms, all non-silent; full licence register + NOT TESTED list.
+- Tests: voice backend suite 65 passed (incl. real Silero VAD + real Moonshine CLI subprocess
+  cancellation, explicit-id/context security, bounded synthesis/interrupt); frontend 17 new
+  voice tests (10 files / 51 total); Rust unchanged 43 passed.
+### Fixed
+- Independent review fixes: docs/report accuracy and counts; no global auto-selection of a sole
+  task/pending approval and explicit context validation/reconciliation; cancellable Moonshine
+  TTS subprocess + single in-flight `speak` bound + cancellation tests; frontend abort/token
+  guard preventing stale REST TTS playback; `session.start` task existence check; CLI/provider
+  stderr kept server-side with generic client errors; Stop/Cancel/Interrupt semantics documented
+  and aligned in UI; eval legacy-cache migration removed and local model content-hash
+  fingerprints; `--skip-stt`/`--skip-tts` log call fixed.
+### Docs
+- `docs/PHASE_7_REPORT.md`, `docs/VOICE_EVALUATION.md`, `docs/voice_eval_results.json`,
+  `docs/PHASE_PLAN.md` Phase 7 checkboxes, `README.md`, `.env.example`; `.hermes/ARCHITECTURE.md`
+  §18, `SECURITY.md` §9, `TEST_PLAN.md` §11, `DEVELOPMENT_STATUS.md`, `CHANGELOG.md`,
+  `Handoff.md`.
+### Known limitations / blocked
+- No physical microphone/audio device: browser capture/playback tested with mocked
+  WebSocket/AudioContext + deterministic PCM; Tenglish eval set is synthetic Piper audio; no
+  prebuilt Moonshine Telugu; faster-whisper `base` Telugu unreliable; optional whisper.cpp and
+  AI4Bharat IndicF5 NOT TESTED; in-process STT/Piper calls cannot be interrupted mid-call
+  (results discarded); live NIM BLOCKED (no `NVIDIA_API_KEY`); `.hermes/Prompt.md` truncated at
+  line 932.
+
+## [Phase 6] - 2027-01-01 - Extraction and Verification
 ### Added
 - `backend/meridian/extraction/` package: strict generated-schema models (`TaskSchemaOut`,
   `FieldSpec`, `ExtractionOut`, typed values, reserved + Pydantic-reserved names rejected),

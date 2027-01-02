@@ -102,9 +102,39 @@ will happen, where, and with what data.
 - No credential entry automation; no disabling of security controls.
 
 ## 9. Voice privacy
-- Raw audio not stored by default; buffers cleared after transcription.
-- Local STT/TTS preferred; if any remote processing is used, it must be disclosed in UI.
-- Voice commands map to the same task API and permission system as typed input.
+- Raw audio not stored by default; buffers cleared after transcription. Meridian's voice code
+  (backend in-memory PCM buffers, browser capture/playback) never writes microphone audio to
+  disk, localStorage, IndexedDB or logs. Only synthesized TTS audio uses an ephemeral OS temp
+  file for the Moonshine CLI, removed immediately after reading; evaluation data and synthetic
+  Tenglish cache live under gitignored `data/` and are not produced by the app at runtime.
+- Local STT/TTS preferred; if any configured provider has `processing_location != "local"`,
+  `GET /api/voice/status` exposes `processing_location: "remote"` / `remote_processing: true`
+  and the UI displays a "Remote processing disclosed" banner (and `session.ready` carries the
+  disclosure). Current providers are all local; the disclosure path is tested with a fake
+  remote provider.
+- Voice commands map to the same task API and permission system as typed input. Voice transcript
+  text only reaches `TaskRunner`/approval services through `VoiceCommandExecutor`, identical to
+  typed commands; consequential actions still require the same approvals. Audit log
+  `voice.command` records only intent/ok/mode/language/session_id (never transcript or audio).
+  Mutations require an explicit task/approval id or a task selected in the session; there is no
+  global auto-selection of a sole task/pending approval. Session `task_id` is validated on start
+  and stale contexts are reconciled on deletion, so a misheard or stale command cannot act on an
+  unrelated task.
+- Unclear speech (empty/too short/low confidence/high no-speech) is rejected safely with a
+  `command.result` `intent="unclear"`, `ok=false` and no task/approval mutation. Session epoch
+  tokens discard stale transcripts/TTS after cancel/interrupt so cancelled audio can never
+  execute a command.
+- WebSocket `/api/voice/ws` checks Origin against configured frontend origins or the same host
+  (rejects foreign origins with 1008 policy violation); messages are size-limited (<=300k chars,
+  <=64 KB audio chunks, base64 validated, max utterance duration enforced); voice disabled
+  setting rejects session start and TTS (`voice_disabled`/`tts_disabled` 503). TTS input is
+  length-limited (2000 chars) and plain text only. Same-origin CSP `connect-src 'self'`;
+  `Permissions-Policy microphone=(self)` limits capture to this origin. No raw audio or
+  transcripts are included in error messages returned to clients; provider/CLI stderr (which can
+  contain local filesystem paths) is logged server-side only and clients receive generic typed
+  errors. In-flight synthesis is bounded to one request per session; TinyASR/Moonshine TTS
+  subprocesses are terminated and reaped on cancellation (in-process Piper/faster-whisper/
+  Moonshine STT workers discard results on cancellation after the native call completes).
 
 ## 10. Application security defaults
 - Input validation with Pydantic on all API inputs; URL validation helper shared by API, agent
@@ -185,6 +215,15 @@ will happen, where, and with what data.
   Unavailable/blocked sources are tracked as `Source Unavailable` without bypass; failures are
   reported `Extraction Failed` never Verified. No secrets are placed in results/evidence/report
   payloads (tests assert API key absence); report generation uses only verified/attributed data.
+- Phase 7: **Verified 2027-01-02:** voices WebSocket rejects cross-origin upgrade (403/1008)
+  and validates protocol/sample rate/base64/chunk/utterance limits; disabled voice rejects
+  session/TTS; raw audio never written to disk or DB/audit tables (test snapshots files and
+  inspects audit rows); voice commands flow through the same TaskRunner/approval endpoints as
+  typed commands (create/start/pause/approve/reject/cancel covered in tests), unclear speech
+  never mutates task state; interrupt/cancel discard in-flight STT/TTS results via epochs;
+  remote-processing disclosure flips truthfully when a provider is remote; TTS temp output is
+  removed. Real microphone/real model providers evaluated separately (see
+  `docs/VOICE_EVALUATION.md`); local models are the only configured providers.
 - Phase 8: exports/logs contain no cookies/tokens; desktop actions approval-gated.
 - Phase 9: full security test pass + dependency/secret audit.
 

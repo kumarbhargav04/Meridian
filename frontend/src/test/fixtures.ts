@@ -11,6 +11,7 @@ import type {
   TaskEvidenceResponse,
   TaskEvent,
   TaskResultsResponse,
+  VoiceStatusResponse,
 } from '../api/client';
 
 export const healthyResponse: HealthResponse = {
@@ -106,6 +107,131 @@ export function jsonResponse(body: unknown, status = 200): Response {
     headers: { 'Content-Type': 'application/json' },
   });
 }
+
+export const voiceStatus: VoiceStatusResponse = {
+  enabled: true,
+  available: true,
+  processing_location: 'local',
+  remote_processing: false,
+  remote_processing_possible: false,
+  raw_audio_stored: false,
+  disclosure:
+    'Voice is processed locally on this machine. Raw microphone audio is held in memory only for the active utterance and is never written to disk. Only the resulting transcript and task text are saved.',
+  disclosure_by_language: {
+    en: 'Voice is processed locally on this machine.',
+    te: 'Voice is processed locally on this machine.',
+    tenglish: 'Voice is processed locally on this machine.',
+  },
+  modes: ['ptt', 'live'],
+  languages: ['en', 'te', 'tenglish'],
+  stt: {
+    routes: {
+      en: ['tinyasr', 'faster_whisper'],
+      te: ['tinyasr', 'faster_whisper'],
+      tenglish: ['faster_whisper'],
+    },
+    providers: [
+      {
+        id: 'tinyasr',
+        name: 'Telegram TinyASR',
+        kind: 'stt',
+        languages: ['en', 'te'],
+        licence: 'Engine/models Apache-2.0; CLI GPL-3.0-or-later',
+        processing_location: 'local',
+        description: 'Local Rust STT engine',
+        available: true,
+        detail: 'ready',
+        route: ['en', 'te'],
+      },
+      {
+        id: 'faster_whisper',
+        name: 'faster-whisper',
+        kind: 'stt',
+        languages: ['en', 'te', 'tenglish'],
+        licence: 'MIT (code) / MIT (Whisper weights)',
+        processing_location: 'local',
+        description: 'Local Whisper fallback',
+        available: true,
+        detail: 'ready',
+        route: ['en', 'te', 'tenglish'],
+      },
+      {
+        id: 'moonshine',
+        name: 'Moonshine Voice',
+        kind: 'stt',
+        languages: ['en'],
+        licence: 'MIT',
+        processing_location: 'local',
+        description: 'English streaming STT',
+        available: false,
+        detail: 'model not installed',
+        route: [],
+      },
+    ],
+  },
+  tts: {
+    routes: { en: ['moonshine_tts', 'piper_en'], te: ['piper_te'] },
+    providers: [
+      {
+        id: 'moonshine_tts',
+        name: 'Moonshine TTS',
+        kind: 'tts',
+        languages: ['en'],
+        licence: 'MIT code; third-party voice assets',
+        processing_location: 'local',
+        description: 'English speech synthesis',
+        available: true,
+        detail: 'ready',
+        route: ['en'],
+      },
+      {
+        id: 'piper_en',
+        name: 'Piper English',
+        kind: 'tts',
+        languages: ['en'],
+        licence: 'GPL-3.0-or-later package; voice dataset licence per card',
+        processing_location: 'local',
+        description: 'English fallback voice',
+        available: true,
+        detail: 'ready',
+        route: ['en'],
+      },
+      {
+        id: 'piper_te',
+        name: 'Piper Telugu',
+        kind: 'tts',
+        languages: ['te'],
+        licence: 'GPL-3.0-or-later package; te_IN-venkatesh-medium CC-BY-4.0',
+        processing_location: 'local',
+        description: 'Telugu speech synthesis',
+        available: true,
+        detail: 'ready',
+        route: ['te'],
+      },
+    ],
+  },
+  vad: {
+    id: 'silero',
+    name: 'Silero VAD',
+    licence: 'MIT',
+    available: true,
+    detail: 'Silero VAD ONNX model bundled with silero-vad (MIT)',
+    frame_ms: 32,
+    threshold: 0.5,
+    min_silence_ms: 600,
+  },
+  limits: {
+    max_tts_chars: 2000,
+    max_utterance_seconds: 30,
+    interim_interval_ms: 1200,
+    min_confidence: 0.35,
+  },
+  evaluation: {
+    report: 'docs/VOICE_EVALUATION.md',
+    results_file: 'docs/voice_eval_results.json',
+    note: 'WER/CER and latency measured locally; unsupported languages are documented.',
+  },
+};
 
 export const sampleTask: Task = {
   id: 'task-1',

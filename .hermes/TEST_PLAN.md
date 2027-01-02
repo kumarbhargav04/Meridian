@@ -193,3 +193,65 @@ Each phase report ends with a `BLOCKED / NOT TESTED` table listing anything not 
 - Full gate `scripts/test_all.ps1` → 7/7 PASS (Rust fmt/clippy/test/build, pytest, vitest,
   frontend build), exit 0. Exact pytest/vitest counts recorded in `docs/PHASE_6_REPORT.md`;
   live NIM remains skipped honestly (`BLOCKED: NVIDIA_API_KEY not configured`).
+
+## 11. Phase 7 test notes (implemented)
+
+- `backend/tests/test_voice_text.py` (15 collected cases): input style/script detection,
+  transcript normalization, `segment_for_tts` (pure EN/TE, mixed-script Tenglish, romanised
+  lexicon, punctuation/numbers), `assess_transcript` unclear cases + clear EN/TE/Tenglish,
+  PCM/WAV/resample helpers.
+- `backend/tests/test_voice_vad.py` (14): deterministic `VadSegmenter` state machine with
+  `FakeVadEngine` (preroll padding, arbitrary chunk boundaries, short-speech discard, forced
+  max-utterance end, hysteresis, config from settings), real Silero VAD ONNX probability on
+  silence (skips only if `silero-vad` not installed), TinyASR JSON-lines stream parsing/word join,
+  TinyASR command construction + unsupported language, faster-whisper/Moonshine availability
+  guards, `SttRouter` primary/fallback/attempts/errors, typed `VoiceError`.
+- `backend/tests/test_voice_tts.py` (13): EN->Moonshine TTS / TE->Piper routing, Tenglish
+  language-aware segmentation + silence join, fallback on unavailable/failed primary, input
+  validation, resampling, empty provider audio skipped, local vs remote processing disclosure,
+  unavailable providers/disabled voice status, missing-model availability, routes without
+  providers, WAV round-trip, async Moonshine TTS cancellation terminates/reaps a real
+  subprocess, failure message does not leak CLI stderr.
+- `backend/tests/test_voice_commands.py` (5): parser variants + wake phrase + EN/Telugu verbs,
+  create task/help/validation, task lifecycle/select/context/error parity with the typed API,
+  approval flow through the shared approval service (rejection never acts), explicit-id/selected-
+  context requirement (no global auto-selection), nonexistent `task_id` rejected on start, stale
+  context cleared after deletion.
+- `backend/tests/test_voice_ws.py` (12): status + synthesize REST, disabled voice blocks REST/WS,
+  default status does not load models, config defaults, WS origin checks + protocol validation,
+  PTT unclear speech never changes task state, mute/stop/cancel/interrupt epoch staleness, live
+  streaming partial segmentation + stop, speak errors/interrupt, single in-flight speak bound +
+  interrupt cancellation with no stale audio, VAD fallback + remote disclosure + max utterance
+  length, no raw-audio files written (filesystem snapshot).
+- `backend/tests/test_voice_eval_script.py` (6): eval normalization preserves Telugu combining
+  marks, WER/CER scoring, latency stats/percentile, cache fingerprints include model config,
+  content-hash model fingerprint changes with file bytes, path sanitizer, cache round-trip.
+- `frontend/src/pages/VoicePage.test.tsx` (11) + `frontend/src/voice/audio.test.ts` (6):
+  real status/providers/licences/local + remote disclosure, disabled backend, PTT audio streaming
+  + partial/final transcripts + commands, live mode + language choice + stop,
+  mute/stop/cancel/interrupt messages, unclear speech safety, REST TTS + in-memory play/stop,
+  interrupt aborting in-flight synthesis via AbortSignal with no stale playback, mic permission
+  error, server/TTS error display; PCM16 base64 round-trip, 48k/8k resampling, worklet capture
+  cleanup, missing mic API error, playback stop. `App.test.tsx` updated for the real Voice page.
+  Frontend total: 10 files / 51 tests (17 voice tests).
+- `scripts/voice_eval.py` (real run, `docs/VOICE_EVALUATION.md` + `docs/voice_eval_results.json`):
+  30 FLEURS EN + 30 FLEURS TE human utterances (CC-BY-4.0, pinned revision) + 30 SYNTHETIC
+  Piper-rendered Tenglish utterances (explicitly labelled, not human speech); TinyASR EN/TE,
+  faster-whisper EN/TE/Tenglish, Moonshine EN (TE/Tenglish and TinyASR Tenglish probed as
+  unsupported and rejected); corpus/mean WER + CER, mean/median/p95/min/max latency, RTF,
+  per-utterance references/hypotheses, warm-up excluded; TTS providers (Moonshine TTS, Piper en,
+  Piper te) and production `TtsService` routes en/te/tenglish with latency, RTF, non-silence and
+  segmentation; licence register; NOT TESTED list (whisper.cpp, AI4Bharat IndicF5, real human
+  Tenglish corpus, physical microphone, larger Whisper models). Resumable cache keyed by model
+  fingerprint; `scripts/voice_setup.ps1` reproduces environment/models/data.
+- Real evaluation findings: TinyASR Telugu WER 18.57% / CER 4.72%, English WER 12.88% (latency
+  ~10.9 s EN / ~17.3 s TE per utterance due to per-call CLI startup); faster-whisper base English
+  WER 10.20% / 2.5 s, Tenglish (synthetic) WER 40.69%, but **Telugu fails badly** (WER 108.96%,
+  mixed-script gibberish, up to 76 s decode stalls) - documented as a measured warning; Moonshine
+  EN WER 25.75% / 1.25 s (fastest) and rejects Telugu/Tenglish. TTS all non-silent (warm-up
+  excluded; fresh TTS cache with content-hash model fingerprints): Moonshine TTS 2,158 ms (RTF
+  0.611), Piper en 108 ms, Piper te 94 ms; production routes en 2,134 ms, te 96 ms, segmented
+  Tenglish 2,413 ms.
+- Full gate `scripts/test_all.ps1` -> 7/7 PASS (Rust fmt/clippy/test/build, pytest,
+  vitest, frontend build), exit 0; pytest 310 passed / 3 skipped (pre-existing live NIM + live
+  research BLOCKED opt-ins), focused voice suite 65 passed, cargo 43 passed, vitest 51 passed.

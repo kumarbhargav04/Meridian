@@ -13,8 +13,8 @@ Every important result has traceable evidence. Every important action has a veri
 Meridian is organized as three services communicating over loopback HTTP/SSE:
 
 - **Rust browser engine (`engine/`):** Cargo workspace (`meridian-browser`, `meridian-engine`) built on Axum and Chromium CDP. Exposes authenticated `/v1` APIs for session/page lifecycle, navigation, DOM & accessibility inspection, evaluation, screenshots, browser actions, lean HTML→Markdown/structured extraction, SSE events, and graceful shutdown. Enforces URL/SSRF policies, runs with regular desktop user-agent compatibility, and includes low-RAM optimizations (optional read-only blocking of non-essential image/font/media assets and bounded session/page lifecycle limits with idle cleanup).
-- **Python intelligence layer (`backend/`):** FastAPI + SQLAlchemy + Alembic + LangGraph orchestration service. Manages task lifecycle (`create`, `start`, `pause`, `resume`, `cancel`, `retry`, `delete`), SQLite checkpointing, approval gates via `interrupt()`, SSE event replay, structured JSON logging with secret redaction, and an NVIDIA NIM client with retry/backoff and schema validation. Phase 4 adds strict action validation, deterministic policy/risk gating, human approval for consequential browser actions, CAPTCHA/access-challenge detection with a manual visible-browser intervention flow (never solving or bypassing), read-only navigation/extraction endpoints, and recovery when bounded engine cleanup expires a page or session. Phase 5 adds multi-website research source adapters (general browser-rendered web, GitHub public REST API, YouTube oEmbed + rendered watch page, Reddit public JSON, X API v2) behind a shared normalized result model, with explicit `Source Unavailable` reporting for gated/rate-limited sources and no bypass attempts. Phase 6 adds LLM-generated task-specific extraction schemas (validated with dynamic Pydantic models + JSON Schema), claim/evidence extraction with full provenance, and a deterministic verification engine producing exactly six states (`Verified`, `Partially Verified`, `Conflicting Evidence`, `Unverified`, `Source Unavailable`, `Extraction Failed`) with results and evidence APIs.
-- **Frontend (`frontend/`):** React 19 + TypeScript + Vite web application with live System Health status, Settings, New Task lifecycle/approval/event views, a Live Browser page with real screenshots/URL/navigation/actions/challenge controls, Task History, and Research Results + Evidence Viewer pages backed by real persisted task data. Served either by Vite in development or from `frontend/dist` by the FastAPI backend.
+- **Python intelligence layer (`backend/`):** FastAPI + SQLAlchemy + Alembic + LangGraph orchestration service. Manages task lifecycle (`create`, `start`, `pause`, `resume`, `cancel`, `retry`, `delete`), SQLite checkpointing, approval gates via `interrupt()`, SSE event replay, structured JSON logging with secret redaction, and an NVIDIA NIM client with retry/backoff and schema validation. Phase 4 adds strict action validation, deterministic policy/risk gating, human approval for consequential browser actions, CAPTCHA/access-challenge detection with a manual visible-browser intervention flow (never solving or bypassing), read-only navigation/extraction endpoints, and recovery when bounded engine cleanup expires a page or session. Phase 5 adds multi-website research source adapters (general browser-rendered web, GitHub public REST API, YouTube oEmbed + rendered watch page, Reddit public JSON, X API v2) behind a shared normalized result model, with explicit `Source Unavailable` reporting for gated/rate-limited sources and no bypass attempts. Phase 6 adds LLM-generated task-specific extraction schemas (validated with dynamic Pydantic models + JSON Schema), claim/evidence extraction with full provenance, and a deterministic verification engine producing exactly six states (`Verified`, `Partially Verified`, `Conflicting Evidence`, `Unverified`, `Source Unavailable`, `Extraction Failed`) with results and evidence APIs. Phase 7 adds the voice assistant: English/Telugu/Tenglish speech-to-text routing (Telegram TinyASR primary for EN/TE, faster-whisper fallback and Tenglish primary, Moonshine Voice EN streaming candidate), Silero VAD, push-to-talk and live-streaming WebSocket sessions with live transcripts, mute/stop/cancel/interrupt controls, local English/Telugu/Tenglish TTS (Moonshine TTS English + Piper voices with language-aware segmentation), local-only default with remote-processing disclosure, and voice commands that reuse the same task API and approval system as typed commands.
+- **Frontend (`frontend/`):** React 19 + TypeScript + Vite web application with live System Health status, Settings, New Task lifecycle/approval/event views, a Live Browser page with real screenshots/URL/navigation/actions/challenge controls, Task History, Research Results + Evidence Viewer pages backed by real persisted task data, and a Voice Assistant page with real browser microphone capture/playback, live transcript, listening status, mode/language controls and interruption controls. Served either by Vite in development or from `frontend/dist` by the FastAPI backend.
 
 ## Prerequisites
 
@@ -35,6 +35,7 @@ Key settings:
 - **NVIDIA NIM:** `NVIDIA_API_KEY`, `NVIDIA_BASE_URL`, `NVIDIA_MODEL`, `NVIDIA_MODEL_FALLBACKS`, `NVIDIA_TIMEOUT_SECONDS`, `NVIDIA_MAX_ATTEMPTS`, `NVIDIA_BACKOFF_BASE_SECONDS`
 - **Multi-website research (Phase 5):** `GITHUB_TOKEN`, `X_BEARER_TOKEN` (optional; documented platform APIs; without them adapters use public limits or report `Source Unavailable`), `RESEARCH_HTTP_TIMEOUT_SECONDS`
 - **Extraction & verification (Phase 6):** `VERIFICATION_MAX_AGE_DAYS` (freshness threshold for retrieved evidence), `VERIFICATION_MIN_CONFIDENCE` (minimum model confidence for `Verified`; low confidence only downgrades)
+- **Voice assistant (Phase 7):** `VOICE_ENABLED`, `VOICE_STT_*` (ordered provider routes per language style), `VOICE_TINYASR_*`, `VOICE_WHISPER_*`, `VOICE_MOONSHINE_MODEL_ARCH`, `VOICE_TTS_*`, `VOICE_PIPER_*`, `VOICE_MOONSHINE_TTS_*`, `VOICE_VAD_*`, `VOICE_MIN_CONFIDENCE`, `VOICE_MAX_UTTERANCE_SECONDS`, `VOICE_INTERIM_INTERVAL_MS` (see `.env.example`)
 - **Task orchestration:** `TASK_MAX_CONCURRENT`, `TASK_MAX_SITES`, `TASK_MAX_RECOVERY_ATTEMPTS`, `TASK_PAGE_TEXT_LIMIT`, `TASK_NODE_TIMEOUT_SECONDS`
 
 ## Quick Start (Windows / PowerShell)
@@ -60,6 +61,17 @@ Run the full automated verification suite (Rust `fmt`, `clippy`, `test`, `build`
 ```powershell
 .\scripts\test_all.ps1
 ```
+
+Optional voice models/evaluation data are prepared separately (written to gitignored `data/`):
+
+```powershell
+# Install backend[voice] extras, TinyASR CLI + pinned model files, Piper voices, model caches,
+# and FLEURS evaluation audio, then run the 90-utterance STT/TTS evaluation.
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\voice_setup.ps1
+python scripts\voice_eval.py --fresh
+```
+
+See [docs/VOICE_EVALUATION.md](docs/VOICE_EVALUATION.md) for measured WER/CER/latency results, licence notes and limitations. The default test gate uses deterministic provider fakes and does not require model downloads or network access.
 
 Pytest markers configured in `backend/pyproject.toml`:
 - `integration`: launches the real Rust engine and Chromium browser (skipped if unavailable)
@@ -93,6 +105,8 @@ Runtime files (SQLite database, checkpoints, screenshots, browser profiles) are 
 | [docs/PHASE_4_REPORT.md](docs/PHASE_4_REPORT.md) | Phase 4: Browser interaction (actions, policy, approvals, live view, low-RAM optimizations) |
 | [docs/PHASE_5_REPORT.md](docs/PHASE_5_REPORT.md) | Phase 5: Multi-website research (source adapters, shared result model, honest availability) |
 | [docs/PHASE_6_REPORT.md](docs/PHASE_6_REPORT.md) | Phase 6: Extraction and verification (dynamic schemas, deterministic evidence engine, Results + Evidence Viewer UI) |
+| [docs/PHASE_7_REPORT.md](docs/PHASE_7_REPORT.md) | Phase 7: Voice (TinyASR/faster-whisper/Moonshine STT, Silero VAD, Moonshine/Piper TTS, WebSocket sessions, voice commands) |
+| [docs/VOICE_EVALUATION.md](docs/VOICE_EVALUATION.md) | Phase 7 voice evaluation results (90-utterance EN/TE/Tenglish + TTS, licences, limitations) |
 
 ## Commit Convention
 

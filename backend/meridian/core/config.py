@@ -91,6 +91,50 @@ class Settings(BaseSettings):
     verification_max_age_days: int = Field(default=30, ge=1, le=3650)
     verification_min_confidence: float = Field(default=0.5, ge=0.0, le=1.0)
 
+    # --- Voice assistant (Phase 7) ---
+    # All configured providers run locally. Raw microphone audio is held in memory only;
+    # there is intentionally no setting to persist raw audio.
+    voice_enabled: bool = True
+    voice_model_dir: Path | None = None
+    # Speech-to-text routing: ordered provider ids per input language style.
+    voice_stt_en_primary: str = "tinyasr"
+    voice_stt_en_fallback: str = "faster_whisper"
+    voice_stt_te_primary: str = "tinyasr"
+    voice_stt_te_fallback: str = "faster_whisper"
+    voice_stt_tenglish_primary: str = "faster_whisper"
+    voice_stt_tenglish_fallback: str = ""
+    voice_tinyasr_bin: str = "tinyasr"
+    voice_tinyasr_vad_path: Path | None = None
+    voice_tinyasr_offline: bool = False
+    voice_stt_timeout_seconds: float = Field(default=45.0, gt=0, le=300)
+    voice_whisper_model: str = "base"
+    voice_whisper_device: str = "cpu"
+    voice_whisper_compute_type: str = "int8"
+    voice_whisper_download_root: Path | None = None
+    voice_moonshine_model_arch: str = "tiny_streaming"
+    # Text-to-speech routing.
+    voice_tts_enabled: bool = True
+    voice_tts_en_primary: str = "moonshine"
+    voice_tts_en_fallback: str = "piper_en"
+    voice_tts_te_primary: str = "piper_te"
+    voice_tts_te_fallback: str = ""
+    voice_piper_en_model: Path | None = None
+    voice_piper_te_model: Path | None = None
+    voice_moonshine_tts_language: str = "en-us"
+    voice_moonshine_tts_voice: str | None = None
+    voice_moonshine_tts_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
+    # Silero VAD segmentation.
+    voice_vad_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+    voice_vad_neg_threshold: float = Field(default=0.35, ge=0.0, le=1.0)
+    voice_vad_min_speech_ms: int = Field(default=160, ge=32, le=5000)
+    voice_vad_min_silence_ms: int = Field(default=600, ge=100, le=5000)
+    voice_vad_speech_pad_ms: int = Field(default=200, ge=0, le=1000)
+    # Unclear speech safety threshold (applies when the provider reports confidence).
+    voice_min_confidence: float = Field(default=0.35, ge=0.0, le=1.0)
+    # Input limits and live partial transcript cadence.
+    voice_max_utterance_seconds: float = Field(default=30.0, gt=0, le=120)
+    voice_interim_interval_ms: int = Field(default=1200, ge=200, le=10000)
+
     @property
     def origins(self) -> list[str]:
         return [o.strip() for o in self.frontend_origins.split(",") if o.strip()]
@@ -124,6 +168,39 @@ class Settings(BaseSettings):
     @property
     def x_configured(self) -> bool:
         return bool(self.x_bearer_token and self.x_bearer_token.get_secret_value().strip())
+
+    @property
+    def resolved_voice_model_dir(self) -> Path:
+        return self.voice_model_dir if self.voice_model_dir is not None else self.data_dir / "voice-models"
+
+    @property
+    def resolved_piper_en_model(self) -> Path:
+        if self.voice_piper_en_model is not None:
+            return self.voice_piper_en_model
+        return self.resolved_voice_model_dir / "piper" / "en_US-amy-medium.onnx"
+
+    @property
+    def resolved_piper_te_model(self) -> Path:
+        if self.voice_piper_te_model is not None:
+            return self.voice_piper_te_model
+        return self.resolved_voice_model_dir / "piper" / "te_IN-venkatesh-medium.onnx"
+
+    @property
+    def resolved_whisper_download_root(self) -> Path:
+        if self.voice_whisper_download_root is not None:
+            return self.voice_whisper_download_root
+        return self.resolved_voice_model_dir / "whisper"
+
+    @property
+    def resolved_moonshine_cache(self) -> Path:
+        return self.resolved_voice_model_dir / "moonshine"
+
+    @property
+    def resolved_tinyasr_vad(self) -> Path | None:
+        if self.voice_tinyasr_vad_path is not None:
+            return self.voice_tinyasr_vad_path
+        candidate = self.resolved_voice_model_dir / "tinyasr" / "silero_vad.onnx.gz"
+        return candidate if candidate.is_file() else None
 
 
 @lru_cache(maxsize=1)

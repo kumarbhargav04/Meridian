@@ -679,3 +679,119 @@ no visible window for manual CAPTCHA handoff).
   pages). Both use real `/results` and `/evidence` API data and every visible control works.
 - **Config:** `VERIFICATION_MAX_AGE_DAYS` (default 30, 1–3650) and
   `VERIFICATION_MIN_CONFIDENCE` (default 0.5, 0–1).
+
+## 18. Phase 7 voice assistant
+
+- **Package `meridian.voice`:**
+  - `text.py`: script detection (Telugu Unicode block), romanised-Telugu lexicon
+    (`TELUGU_ROMANIZED_WORDS`) and input style detection (`en`/`te`/`tenglish`),
+    `segment_for_tts` language-aware segmentation (Telugu script and romanised Telugu words vs
+    English words, punctuation-aware), and `assess_transcript` (empty / too short /
+    low-confidence / high no-speech probability -> unclear with safe user message).
+  - `vad.py`: `SileroVad` (MIT, bundled ONNX via `silero-vad`; 16 kHz, 512-sample/32 ms frames),
+    `VadConfig` from settings, and `VadSegmenter` frame state machine emitting `speech_start`,
+    `speech_end` (with min-speech/pad/silence windowing) and `speech_discard` for too-short
+    speech. If Silero cannot load the session emits `vad.fallback` and processes audio without
+    automatic segmentation (honest fallback, never pretends VAD works).
+  - `stt.py`: providers behind a common protocol (`available()`, `transcribe(pcm, language)` ->
+    `STTResult` with text/language/provider/latency/confidence/no_speech_prob/attempts):
+    - `TinyAsrProvider`: Telegram TinyASR (`dkaraush/tinyasr` Apache-2.0 engine/models + PyPI
+      GPL-3.0-or-later `tinyasr` CLI as separate tool) via `tinyasr stream` over stdin 16 kHz mono
+      s16le PCM (no temp audio files), JSON-lines `commit` events joined with `join` flags;
+      pinned language packs `en-es-it-pt` (language `en`) and `ta-te-kn-ml` (language `te`);
+      optional local Silero VAD path via `VOICE_TINYASR_VAD_PATH` / default under data dir.
+    - `FasterWhisperProvider`: local CTranslate2 `base` model (CPU/int8), Telugu decoding for
+      `te`/`tenglish`, confidence from `exp(avg_logprob)`, no-speech probability.
+    - `MoonshineSttProvider`: English-only Tiny Streaming model via `moonshine-voice`; explicitly
+      rejects Telugu/Tenglish (`unsupported_language`) after testing rather than assuming support.
+    - `SttRouter`: ordered route per style (`en`: tinyasr -> faster_whisper; `te`: tinyasr ->
+      faster_whisper; `tenglish`: faster_whisper) with honest attempts trace and
+      `fallback_used` flag; never returns fabricated text on failure.
+  - `tts.py`: `MoonshineTtsProvider` (English via `moonshine-voice tts` CLI, ephemeral OS temp
+    output removed immediately, `PYTHONIOENCODING=utf-8`), `PiperVoiceProvider` (ONNX voices via
+    `piper-tts`: `en_US-amy-medium`, `te_IN-venkatesh-medium`), and `TtsService` route with
+    `segment_for_tts`, per-segment provider attempts/fallback, 16 kHz resampling, 60 ms
+    inter-segment silence, duration/latency/segments metadata. English route: moonshine_tts ->
+    piper_en; Telugu: piper_te; Tenglish: segmented en/te synthesis.
+  - `schemas.py`/`audio.py`: dataclasses/Pydantic schemas, PCM<->WAV helpers, resampling,
+    duration, silence, base64; nothing writes raw audio to disk.
+  - `commands.py`: deterministic parser for voice commands with optional wake phrase ("hey
+    meridian", "ok meridian", "meridian"), English and romanised Telugu verbs:
+    - `create_task`: "create/new/add [research] task ...", "research/look into/find out about/
+      investigate ...", "kotha task ...";
+    - lifecycle: `start_task`, `pause_task`, `resume_task`, `cancel_task`, `retry_task` with a
+      task id (or selected session task), including romanised Telugu phrases ("pause cheyyi",
+      "start cheyyi", "approve cheyyandi", ...);
+    - `approve` / `reject` (also accept/deny) with an approval id or task id shorthand and
+      optional "because <reason>";
+    - `select_task`; `help`; `unknown` (`error_code="unrecognized_command"`).
+    `VoiceCommandExecutor` reuses the same `TaskRunner` methods and approval service as typed
+    commands and returns `CommandResult` (intent, ok, speech, task_id, approval_id,
+    error_code). Mutations require an explicit id or a selected session task; there is no
+    global auto-selection of a sole task/approval. The starting/selected task context is
+    validated on session start and reconciled if deleted mid-session
+    (`task_not_found`/`task_id_required`/`approval_id_required`, no mutation).
+    `intent="unclear"` is emitted by the session `assess_transcript` guard (empty / too short /
+    low confidence / high no-speech), never by the parser, and never changes task state.
+  - `service.py`: `VoiceService` builds providers from settings, exposes `status()` (enabled,
+    processing_location/remote disclosure, modes/languages, STT/TTS routes and provider
+    availability/licences, VAD info, limits), `session_info()`, sync `synthesize()` and
+    awaitable `synthesize_async()` (used by REST and WebSocket paths); computes disclosure
+    text from provider `processing_location`; alias `moonshine` -> `moonshine_tts`.
+  - `tts.py` cancellation: `MoonshineTtsProvider.synthesize_async` runs the CLI via
+    `asyncio.create_subprocess_exec` and terminates/kills/reaps it on timeout or cancellation.
+    Piper synthesis is in-process native ONNX (lock-serialised) run via `asyncio.to_thread`;
+    cancellation discards the result immediately but cannot interrupt the native call mid-call.
+  - `session.py`: `VoiceSession` WebSocket state machine: `session.start {mode, language,
+    task_id?}` (validates that `task_id` exists) -> `session.ready` + `status idle`;
+    `audio.start` -> `status listening`; `audio.chunk` base64 PCM16 (resampled to 16 kHz if
+    needed, <=64 KB/message); `audio.stop`; PTT buffers + VAD speech_end (or `audio.stop`
+    finalize / max utterance limit); live VAD segmentation with interim
+    `transcript.partial` at `VOICE_INTERIM_INTERVAL_MS` and final utterance processing;
+    `mute`, `stop`, `cancel`, `interrupt`, `speak {text, language?}`, `session.end`.
+    `stop` is graceful (finishes listening and processes any buffered speech), `cancel`
+    discards buffered/in-flight work and bumps the epoch, `interrupt` cancels in-flight
+    STT/TTS and audio playback. Epoch/generation tokens discard stale interim/final results
+    and TTS audio. Synthesis over WS is bounded to one in-flight `speak` per session (a newer
+    request cancels the previous one); TinyASR and Moonshine TTS subprocesses are killed and
+    reaped on cancellation, while in-process faster-whisper/Moonshine STT and Piper workers
+    discard their result on cancellation after the native call finishes in the worker thread.
+    Final clear transcript goes through `VoiceCommandExecutor` (TaskRunner + approvals), audit
+    log `voice.command` records intent/ok/mode/language/session only (never transcript/audio),
+    then `command.result`. Unclear speech emits `transcript.final` (unclear) +
+    `command.result` (intent unclear, ok false) without touching task state. TTS over WS emits
+    `tts.audio` (16 kHz PCM16 base64, provider/processing/segments metadata) or `tts.error`.
+    Raw audio never persisted or logged.
+- **API `api/routes_voice.py`:** `GET /api/voice/status`, `POST /api/voice/synthesize {text,
+  language}` (awaits `VoiceService.synthesize_async`), `WS /api/voice/ws` (Origin allow-list:
+  configured frontend origins + same-host origin; protocol validation; session runs until
+  `session.end`/disconnect; closed cleanly after session loop). `main.py` creates
+  `app.state.voice` in lifespan and supports `voice_backend` factory/instance injection for
+  tests. CSP `connect-src 'self'` permits same-origin WS; `Permissions-Policy
+  microphone=(self)` allows browser capture only on this origin.
+- **Frontend:** `src/voice/audio.ts` (`Pcm16StreamEncoder` streaming linear resampler to 16 kHz
+  PCM16 base64, `VoiceAudioCapture` using `getUserMedia` + AudioWorklet
+  `/voice-worklet.js` with ScriptProcessor fallback, `Pcm16Player` in-memory Web Audio playback
+  with stop/interrupt), `src/pages/VoicePage.tsx` (status/disclosure/provider/licence panel,
+  language/mode/task context selection, connect/disconnect, PTT hold button with pointer +
+  Space/Enter keys, live start/stop, mute, stop, cancel, interrupt, TTS speak form with
+  AbortSignal + generation-token guard so interrupt/cancel/disconnect abort in-flight synthesis
+  and never start stale playback, live transcript partial/final/unclear, listening status
+  indicator, activity timeline, every visible control wired to real endpoints/WS),
+  `public/voice-worklet.js`; `api/client.ts` adds voice types, `getVoiceStatus`,
+  `synthesizeSpeech(text, language, signal?)`, `voiceWebSocketUrl` (abort errors preserve
+  `AbortError`); Vite proxy `/api` has `ws: true`; `App.tsx` routes the Voice page (placeholder
+  removed) and footer badge Phase 7.
+- **Config:** `VOICE_*` settings (enabled/model dir/STT routes/TinyASR/whisper/Moonshine/whisper
+  model cache/TTS routes/Piper/Moonshine TTS/VAD thresholds/unclear confidence/max utterance/
+  interim interval) with resolved path properties; optional `backend[voice]` extras.
+- **Evaluation:** `scripts/voice_setup.ps1` (idempotent pinned downloads: TinyASR VAD/LID/model
+  packs with SHA-256, Piper en/te voices, faster-whisper/Moonshine caches, FLEURS EN/TE test
+  TSV + 30 audio files); `scripts/voice_eval.py` (90-utterance set: 30 FLEURS EN + 30 FLEURS
+  TE real human audio + 30 SYNTHETIC Piper-rendered Tenglish clearly labelled; WER/CER/latency
+  per engine/language; unsupported language probes actually executed; TTS provider + route
+  latency/RTF/non-silent/segmentation; resumable cache keyed by model configuration with
+  content-hash fingerprints for local model files and no legacy-key migration; outputs
+  `docs/voice_eval_results.json` (local paths sanitised) and `docs/VOICE_EVALUATION.md`). Not
+  tested/documented: whisper.cpp, AI4Bharat IndicF5, real Tenglish human speech, physical
+  microphone.

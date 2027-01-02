@@ -99,13 +99,13 @@ explicitly and never reported as passed.
 - [x] Report generation using only verified/attributed data.
 - [x] Independent review done; report + status updated.
 
-### Phase 7 — Voice
-- [ ] STT evaluation with **Telegram TinyASR** (`dkaraush/tinyasr` + `TelegramMessenger/TinyASR`, Apache 2.0, Rust + bundled Silero VAD) as the primary English/Telugu candidate, benchmarked alongside Moonshine Voice and `faster-whisper` (Tenglish/code-switching fallback) — with real audio tests (90-utterance EN/TE/Tenglish set) and documented results (unsupported → documented).
-- [ ] Push-to-talk and live-streaming sessions over WebSocket with live transcript and listening status UI.
-- [ ] TTS: English (Moonshine TTS) and Telugu (Piper Telugu candidate) + Tenglish language-aware segmentation; licence notes recorded.
-- [ ] Interruption, mute, stop, cancel; unclear speech handled safely; no raw audio stored by default; remote processing disclosed if any.
-- [ ] Voice commands go through the same task API and approval system.
-- [ ] Voice tests executed; report + status updated.
+### Phase 7 - Voice
+- [x] STT evaluation with **Telegram TinyASR** (`dkaraush/tinyasr` + `TelegramMessenger/TinyASR`, Apache 2.0, Rust + bundled Silero VAD) as the primary English/Telugu candidate, benchmarked alongside Moonshine Voice and `faster-whisper` (Tenglish/code-switching fallback) - with real audio tests (90-utterance EN/TE/Tenglish set) and documented results (unsupported → documented).
+- [x] Push-to-talk and live-streaming sessions over WebSocket with live transcript and listening status UI.
+- [x] TTS: English (Moonshine TTS) and Telugu (Piper Telugu candidate) + Tenglish language-aware segmentation; licence notes recorded.
+- [x] Interruption, mute, stop, cancel; unclear speech handled safely; no raw audio stored by default; remote processing disclosed if any.
+- [x] Voice commands go through the same task API and approval system.
+- [x] Voice tests executed; report + status updated.
 
 ### Phase 8 — Desktop Automation & Exports
 - [ ] Desktop automation module (Windows UI Automation / pywinauto evaluation) with inspection/dry-run, explicit approval gate, audit logging, separate from browser.

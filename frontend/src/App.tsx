@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Icon } from './components/Icons';
-import { PlannedPage } from './components/PlannedPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { EvidencePage } from './pages/EvidencePage';
 import { HealthPage } from './pages/HealthPage';
@@ -9,6 +8,7 @@ import { LiveBrowserPage } from './pages/LiveBrowserPage';
 import { NewTaskPage } from './pages/NewTaskPage';
 import { ResultsPage } from './pages/ResultsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { VoicePage } from './pages/VoicePage';
 
 export interface Section {
   id: string;
@@ -33,23 +33,6 @@ const groupLabels: Record<Section['group'], string> = {
   workspace: 'Workspace',
   extend: 'Assist',
   system: 'System',
-};
-
-const plannedContent: Record<
-  string,
-  { title: string; phase: string; summary: string; deliverables: string[] }
-> = {
-  voice: {
-    title: 'Voice Assistant',
-    phase: 'Phase 7',
-    summary:
-      'English, Telugu and Tenglish voice input with push-to-talk and live streaming will be added in Phase 7, using the same task and approval system as typed commands.',
-    deliverables: [
-      'Push-to-Talk and Live Streaming modes',
-      'Live transcript, listening status and interruption controls',
-      'Speech-to-text and text-to-speech with local processing by default',
-    ],
-  },
 };
 
 function initialSection(): string {
@@ -78,19 +61,9 @@ export function App() {
     if (active === 'results') return <ResultsPage onNavigate={navigate} />;
     if (active === 'evidence') return <EvidencePage onNavigate={navigate} />;
     if (active === 'history') return <HistoryPage onNavigate={navigate} />;
+    if (active === 'voice') return <VoicePage onNavigate={navigate} />;
     if (active === 'health') return <HealthPage />;
     if (active === 'settings') return <SettingsPage />;
-    const planned = plannedContent[active];
-    if (planned) {
-      return (
-        <PlannedPage
-          title={planned.title}
-          phase={planned.phase}
-          summary={planned.summary}
-          deliverables={planned.deliverables}
-        />
-      );
-    }
     return <DashboardPage onNavigate={navigate} />;
   };
 
@@ -132,7 +105,7 @@ export function App() {
         </nav>
 
         <div className="sidebar-footer">
-          <div className="footer-badge">Phase 6 · Extraction &amp; Verification</div>
+          <div className="footer-badge">Phase 7 · Voice Assistant</div>
           <div className="footer-note">Local-only · v0.1.0</div>
         </div>
       </aside>

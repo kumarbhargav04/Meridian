@@ -11,6 +11,76 @@ Notes, observations, and changes per session (formatted like `CHANGELOG.md`). Da
   - `Fix: handle empty model list`
   - `Feat: add task pause endpoint`
 
+## [2027-01-02] - Phase 7 complete: Voice
+### Added / Changed
+- New `backend/meridian/voice/` package (`text`, `audio`, `vad`, `stt`, `tts`, `service`,
+  `commands`, `session`, `schemas`) and `api/routes_voice.py`: Silero VAD segmenter, Telegram
+  TinyASR (EN/TE primary), faster-whisper (Tenglish/fallback), Moonshine EN-only STT,
+  Moonshine TTS English + Piper en/te with Tenglish language-aware segmentation, WS session
+  (PTT + live), deterministic voice commands through the same `TaskRunner`/approvals, no raw
+  audio storage, remote processing disclosure, `VOICE_*` settings + extras.
+- Frontend Voice Assistant page + `src/voice/audio.ts` + `/voice-worklet.js` with real
+  status/providers/licences, AudioWorklet capture/fallback, in-memory playback, listening
+  status/live transcript/timeline, interrupt/cancel aborting in-flight synthesis.
+- Evaluation: `scripts/voice_setup.ps1` (pinned downloads), `scripts/voice_eval.py`
+  (resumable fingerprinted cache, path sanitisation, `--fresh`/`--skip-stt`/`--skip-tts`),
+  `docs/VOICE_EVALUATION.md` + `docs/voice_eval_results.json` - 30 FLEURS EN + 30 FLEURS TE
+  human utterances + 30 SYNTHETIC Piper-rendered Tenglish clearly labelled; unsupported
+  languages probed and documented; licence register + NOT TESTED list.
+- Independent reviewer subagent completed: **changes requested** (1 Blocking docs/report
+  accuracy/counts, 3 Should-fix, 4 Nits). All resolved before commit: accurate command-intent
+  docs; explicit-id/selected-context requirement (no sole-task/pending-approval auto-select),
+  starting `task_id` validation and stale-context reconciliation; cancellable async Moonshine
+  TTS subprocess (terminate/kill/reap) + single in-flight `speak` per session + real subprocess
+  cancellation test; frontend `AbortSignal` + generation-token guard against stale REST TTS
+  playback; generic client errors with CLI/provider stderr server-logged only; graceful
+  Stop vs discard Cancel vs abort Interrupt semantics documented/aligned; legacy eval-cache
+  migration removed and local model content-hash fingerprints; `--skip-stt`/`--skip-tts` log
+  call fixed; final report/docs/status/checkboxes updated.
+### Verification
+- Full gate `scripts/test_all.ps1` -> exit 0, 7/7 PASS: Rust fmt/clippy clean + cargo test
+  **43 passed** + build; pytest **310 passed, 3 skipped** (live NIM BLOCKED; opt-in live
+  research BLOCKED x2); vitest **10 files / 51 passed** (17 voice tests); frontend typecheck +
+  production build.
+- Focused voice suite: **65 passed** (`test_voice_text` 15, `test_voice_vad` 14 incl. real
+  Silero VAD, `test_voice_tts` 13 incl. real subprocess cancel, `test_voice_commands` 5,
+  `test_voice_ws` 12, `test_voice_eval_script` 6).
+- Real evaluation (90 utterances): TinyASR EN WER 12.88% / TE 18.57% (mean 10.9 s / 17.3 s,
+  per-call CLI startup); faster-whisper base EN 10.20% / TE **108.96%** (mixed-script
+  gibberish, long stalls - documented warning) / Tenglish (synthetic) 40.69%; Moonshine EN
+  25.75% (fastest 1.25 s), TE/Tenglish `unsupported_language`. TTS fresh warm metrics:
+  Moonshine 2,158 ms (RTF 0.611), Piper en 108 ms, Piper te 94 ms; routes en 2,134 ms, te
+  96 ms, Tenglish segmented 2,413 ms; all non-silent.
+- Docs: `docs/PHASE_7_REPORT.md`, `docs/VOICE_EVALUATION.md`, `docs/voice_eval_results.json`,
+  `docs/PHASE_PLAN.md` Phase 7 checkboxes; `README.md`, `.env.example`,
+  `.hermes/ARCHITECTURE.md` §18, `SECURITY.md` §9, `TEST_PLAN.md` §11,
+  `DEVELOPMENT_STATUS.md`, `CHANGELOG.md`.
+
+### Integration
+- Rebased Phase 7 onto co-dev `origin/main` commits `5a64b39` (`Feat: add NIM decision
+  endpoint & audit fixes`) and `0b3031c` (`Config: add NIM fallback models`); resolved
+  `.env.example` and `Handoff.md` conflicts preserving both sides. Fixed the upstream
+  `test_research_adapters.py` Reddit URL expectation to match the hardened adapter
+  (`/r/Python/comments/abc123.json` without slug); full gate re-run after rebase 7/7 PASS.
+
+### Blocked / not tested
+- No physical microphone/audio device: browser capture/playback and WS session verified with
+  mocked WebSocket/AudioContext + deterministic PCM; real mic/Chromium audio NOT TESTED.
+- Tenglish evaluation set is synthetic Piper TTS audio (not human speech); no real Tenglish
+  corpus bundled.
+- Moonshine Voice has no Telugu support in this evaluation (`unsupported_language` after real
+  probes); faster-whisper `base` Telugu unusable (WER 108.96%); larger Whisper models not
+  benchmarked (small probe stalled on Telugu >9 min and was not adopted).
+- Optional whisper.cpp and AI4Bharat IndicF5 NOT TESTED; subjective MOS not measured.
+- In-process faster-whisper/Moonshine STT and Piper synthesis cannot be interrupted mid-call
+  (cancellation discards result after worker returns; TinyASR/Moonshine TTS subprocesses are
+  killed/reaped). TinyASR CLI per-call startup makes EN/TE latency ~11-17 s mean.
+- Live NVIDIA NIM still BLOCKED (no `NVIDIA_API_KEY`); `.hermes/Prompt.md` still truncated at
+  line 932.
+
+### Next
+- Phase 8 - Desktop Automation & Exports.
+
 ## [2027-01-01] — Live NVIDIA NIM benchmark & default model update
 ### Results (safe 20 RPM / `min_interval=3.0s`, 33 models available, 10 general LLMs tested)
 - **`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`**: `OK`, **1551 ms**, valid JSON, 99 tokens (fastest)
