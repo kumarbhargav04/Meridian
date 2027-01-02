@@ -1,15 +1,17 @@
 # Meridian — Development Status
 
-Last updated: 2027-01-02 (Phase 7 completed)
+Last updated: 2027-01-02 (Phase 8 completed)
 
 ## Current phase
-- **Phase 8 — Desktop Automation & Exports** next. Last gate: Phase 7 **PASS** (independent
-  reviewer subagent verdict changes requested: 1 Blocking + 3 Should-fix + 4 Nits — all fixed
-  with tests; real local voice stack: Telegram TinyASR EN/TE primary, faster-whisper
-  Tenglish/fallback, Moonshine EN-only STT, Moonshine/Piper TTS + Tenglish segmentation, Silero
-  VAD, PTT + live WebSocket sessions, Voice UI, real 90-utterance evaluation; full gate exit 0:
-  pytest 310 passed / 3 skipped, Rust 43 passed, vitest 51 passed (10 files) + build; live
-  NVIDIA NIM **BLOCKED** — no `NVIDIA_API_KEY`).
+- **Phase 9 — End-to-End Testing & Hardening** next. Last gate: Phase 8 **PASS** (independent
+  reviewer verdict changes requested: 1 Blocking + 8 Should-fix + 9 Nits — all fixed with tests
+  and re-verified; follow-up re-review confirmed fixes and 2 remaining UI Should-fix
+  regressions fixed with tests; separate Windows desktop automation via pywinauto UIA with read-only
+  inspection/dry-run, explicit approval gate, changed-window fail-closed, typed-text masking/
+  scrubbing, audit logging and recovery; persisted redacted task exports xlsx/csv/json/docx
+  verified by reopening + decompressed XML secret scans; real Win32 fixture integration passed;
+  full gate exit 0: pytest 333 passed / 3 skipped, Rust 43 passed, vitest 60 passed (11 files)
+  + build; live NVIDIA NIM **BLOCKED** — no `NVIDIA_API_KEY`).
 
 ## Phase log
 | Phase | Gate | Date | Report | Notes |
@@ -22,7 +24,7 @@ Last updated: 2027-01-02 (Phase 7 completed)
 | 5 — Multi-Website Research | PASS WITH KNOWN LIMITATIONS | 2026-12-31 | `docs/PHASE_5_REPORT.md` | Source adapters (general browser-rendered, GitHub REST, YouTube oEmbed+rendered, Reddit public JSON, X API v2) + shared normalized result model + `research` workflow node; 218 pytest passed / 3 skipped (live NIM BLOCKED + opt-in live research BLOCKED; real-Chromium research integration passed; live GitHub ok, Reddit 403/X no-token Source Unavailable), 43 cargo, 26 vitest |
 | 6 — Extraction & Verification | PASS | 2027-01-01 | `docs/PHASE_6_REPORT.md` | LLM-generated task-specific schema (Pydantic + JSON Schema), structured records/claims with full provenance, deterministic six-state verification engine, Results + Evidence Viewer UI, `/results` + `/evidence` APIs, report from verified/attributed data only; 245 pytest passed / 3 skipped (live NIM + opt-in live research BLOCKED), 43 cargo, 34 vitest; independent reviewer 0 Blocking + 6 Should-fix all fixed |
 | 7 - Voice | PASS | 2027-01-02 | `docs/PHASE_7_REPORT.md` | Telegram TinyASR primary EN/TE (real 90-utterance EN/TE/Tenglish eval: TinyASR TE 18.57% WER, EN 12.88%; faster-whisper base TE 108.96% documented warning; Moonshine EN-only); Silero VAD; PTT+live WebSocket; Moonshine/Piper TTS + Tenglish segmentation; interrupt/mute/stop/cancel; no raw audio stored; remote disclosure; same task/approval API; reviewer 1 Blocking + 3 Should-fix + 4 Nits all fixed; pytest 310 passed / 3 skipped, Rust 43, vitest 51 (10 files) |
-| 8 — Desktop Automation & Exports | pending | — | — | |
+| 8 — Desktop Automation & Exports | PASS | 2027-01-02 | `docs/PHASE_8_REPORT.md` | Separate Windows UIA/pywinauto desktop automation (inspection/dry-run, conditional single-use approval, changed-window fail-closed, typed-text masking/scrubbing, audit, recovery) + redacted xlsx/csv/json/docx exports (reopen-verified + decompressed XML secret scans, formula/path safety) + Desktop/Export UI; reviewer 1 Blocking + 8 Should-fix + 9 Nits all fixed + follow-up 2 UI Should-fix fixed; pytest 333 passed / 3 skipped, Rust 43, vitest 60 (11 files) |
 | 9 — End-to-End Testing & Hardening | pending | — | — | |
 | 10 — Final Release | pending | — | — | |
 
@@ -125,6 +127,24 @@ Last updated: 2027-01-02 (Phase 7 completed)
   human + 30 clearly labelled synthetic Tenglish; content-hash fingerprinted cache; local
   paths sanitised).
 
+- D22: Phase 8 desktop automation & exports: `meridian.desktop` separate module + `desktop_actions`
+  table (`/api/desktop/*`, no browser/task approval reuse); pywinauto 0.6.9 UIA backend chosen
+  (uiautomation evaluated; pyautogui/AutoHotkey/AutoIt rejected; WinAppDriver not adopted); only
+  semantic actions `focus_window`/`invoke`/`set_text`/`close_window` (no coordinate input/screen
+  capture/keyboard hooks/direct execute endpoint); inspection/dry-run read-only (no control
+  values); every action persisted `pending_approval`; conditional DB UPDATE `pending_approval ->
+  executing` single-use approval then provider re-verifies window (handle/pid/class/title/
+  control_type) + target fingerprint (path/type/name/automation id/class/is_password), failing
+  closed 409 on changes; reject never executes; typed text masked `***` + `text_chars`
+  (idempotent) and scrubbed from DB on settlement/recovery; recovery fails `executing`/`approved`
+  rows; audit inspect/dry-run/request/decision/executed/recover. Exports: `meridian.reports`
+  xlsx/csv/json/docx from whitelisted task result fields/pages through `redact_mapping`; formula
+  safety (xlsx `data_type="s"`, csv `'` prefix on cells/headers), unique headers, XML safe;
+  server-generated basenames under `EXPORT_DIR` (`data/exports`), atomic temp+replace, path
+  traversal guards, sync threadpool routes, file-first delete, task-delete file cleanup; real
+  xlsx/docx reopened and decompressed XML scanned for secrets; readable format resolved to
+  `.docx` via python-docx (client `.md` download remains).
+
 ## Test results
 | Phase | Python (pytest) | Rust (cargo test) | Frontend (vitest) | Other | Result |
 |---|---|---|---|---|---|
@@ -136,6 +156,7 @@ Last updated: 2027-01-02 (Phase 7 completed)
 | 5 | 218 passed, 3 skipped (live NIM BLOCKED; opt-in live research BLOCKED ×2; real-Chromium research integration passed; 41 focused research tests passed when run directly; opt-in live smoke 2 passed with real network) | 43 passed | 26 passed | `test_all.ps1` 7/7 (exit 0), frontend build | PASS WITH KNOWN LIMITATIONS |
 | 6 | 245 passed, 3 skipped (live NIM BLOCKED; opt-in live research BLOCKED ×2; 42 focused Phase 6/engine/schema tests; real-Chromium integration passed) | 43 passed | 34 passed | `test_all.ps1` 7/7 (exit 0), frontend build | PASS |
 | 7 | 310 passed, 3 skipped (live NIM BLOCKED; opt-in live research BLOCKED ×2; 65 focused voice tests incl. real Silero VAD + real Moonshine CLI cancellation; real-Chromium integration passed) | 43 passed | 51 passed (10 files; 17 voice tests) | `test_all.ps1` 7/7 (exit 0), frontend build; real 90-utterance STT + TTS evaluation | PASS |
+| 8 | 333 passed, 3 skipped (live NIM BLOCKED; opt-in live research BLOCKED ×2; 23 focused Phase 8 tests incl. real Windows pywinauto UIA fixture integration; real-Chromium integration passed) | 43 passed | 60 passed (11 files; 9 DesktopPage + export tests) | `test_all.ps1` 7/7 (exit 0), frontend build; real Win32 UIA fixture | PASS |
 
 ## Environment
 - Python 3.11.9 (system), Node 26.13.0 / npm 11.20.0 (`cmd /c npm`), Git 2.56.0.
@@ -148,6 +169,10 @@ Last updated: 2027-01-02 (Phase 7 completed)
   onnxruntime, numpy, scipy, av, huggingface_hub; `tinyasr` 0.3.0 CLI (uv tool, separate
   GPL-3.0-or-later tool). Models/eval data under gitignored `data/voice-models/` and
   `data/voice-eval/`; no physical microphone/audio device on this machine.
+- Desktop/export deps added in Phase 8: openpyxl 3.1.5, python-docx 1.2.0, pywinauto
+  0.6.9 (uia), uiautomation 2.0.29 (evaluated, not adopted), comtypes 1.5.1, pywin32 312
+  (real Windows 10.0.26300 interactive desktop available); reportlab 5.1.3 installed but unused
+  (PDF not implemented).
 
 ## Blockers / open items
 - **OBSCURA (Phase 2):** not installed / adapter not implemented → typed `Unsupported`. Documented.
@@ -208,7 +233,16 @@ Last updated: 2027-01-02 (Phase 7 completed)
   measured warm-up excluded (Moonshine ~2.2 s, Piper ~0.1 s); TinyASR per-call CLI startup
   yields ~11-17 s mean EN/TE latency; in-process STT/Piper native calls cannot be interrupted
   mid-call (result discarded); destination audio devices absent.
-- **NEXT:** Phase 8 — Desktop Automation & Exports (Windows UI Automation/pywinauto evaluation,
-  inspection/dry-run, explicit approval gate, audit logging, separate from browser; Excel
-  `.xlsx`, CSV, JSON exports and readable document generation verified by reopening files; no
-  cookies/tokens/secrets in exports; UI export controls + approval UI).
+- **PHASE 8 LIMITS:** real desktop provider is Windows-only (non-Windows/unavailable reports
+  honest `available=false`); UIA exposes accessible controls only (custom-drawn apps may show
+  few/no elements); real-provider integration needs an interactive Windows desktop (test skips
+  otherwise); no coordinate clicking/keyboard hooks/screen capture by design; desktop actions are
+  explicit manual/API workflows not reachable from LLM/task pipeline; typed text is kept raw in
+  SQLite only while pending/executing (required for execution) then scrubbed; multi-process
+  concurrent-decision race is defended by conditional UPDATE but no multi-process race harness;
+  readable export format is `.docx` (PDF not implemented); live NIM schema/extraction quality
+  still NOT TESTED live (no `NVIDIA_API_KEY`).
+- **NEXT:** Phase 9 — End-to-End Testing & Hardening (functional, integration, security, recovery
+  incl. restart/resume + engine crash, performance, voice, real-website/human-intervention
+  local challenge tests; prompt-injection fixtures; secret scan; dependency audit; fix defects,
+  retest, independent review, report/status).

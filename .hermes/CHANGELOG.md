@@ -2,6 +2,55 @@
 
 All notable changes per phase. Dates are UTC+5:30 local session dates.
 
+## [Phase 8] - 2027-01-02 - Desktop Automation & Exports
+### Added
+- `backend/meridian/desktop/` package (`errors`, `schemas`, `provider`, `repository`, `service`)
+  + `api/routes_desktop.py`: separate Windows desktop automation with UIA/pywinauto technology
+  evaluation, read-only window/control inspection (no control values), dry-run preview, strict
+  action schemas (`focus_window`, `invoke`, `set_text`, `close_window`), persisted
+  `pending_approval` gate, conditional single-use approve/reject decision, window/target binding
+  re-verification at execution (fail closed on changed/closed window or changed fingerprint
+  including `is_password`/`control_type`), typed-text masking (`***` + preserved `text_chars`)
+  and DB scrubbing after settlement, startup recovery for `executing`/`approved` rows, audit
+  logging for inspect/dry-run/request/decision/executed/recover, no coordinate input/screenshots/
+  keyboard hooks/direct execute endpoint.
+- `backend/meridian/reports/` package (`errors`, `builders`, `service`) + `api/routes_exports.py`
+  + `Export` model: real xlsx (Summary/Records/Claims/Sources/Report), csv (records, formules
+  neutralized in cells and headers, unique headers), json and readable docx exports; whitelisted
+  task result fields + pages, recursive redaction, formula/XML safety, server-generated filenames
+  under `EXPORT_DIR` (`data/exports`), atomic writes, strict path-traversal validation, download/
+  delete/list endpoints (sync threadpool routes), delete file-first, cleanup of export files on
+  task deletion, audit `export.create`/`export.delete`.
+- Migration `0005_phase8_desktop_exports.py` (`exports`, `desktop_actions` tables/indexes);
+  config `DESKTOP_ENABLED`, `DESKTOP_MAX_WINDOWS`, `DESKTOP_MAX_ELEMENTS`, `EXPORT_DIR`;
+  backend dependencies `openpyxl>=3.1`, `python-docx>=1.1`, `pywinauto>=0.6.9` (Windows marker).
+- Frontend: `DesktopPage.tsx` (capabilities/technology evaluation/limitations, live window list,
+  control tree inspection with password flags, target selection with duplicate-match index,
+  dry-run preview + fresh-preview requirement, request approval, pending action approve/reject
+  UI with masked text count, stale-response guard, honest unavailable/disabled states),
+  server-side export controls on `ResultsPage.tsx` (format select, create, list with size,
+  download, delete, stale-task guards), Desktop nav/icon/footer Phase 8, CSS.
+- Tests: `test_exports_api.py` (reopen all four formats, decompressed XML secret scan, formula
+  safety, empty task, traversal/missing file, audit, task-delete cleanup), `test_desktop_api.py`
+  (fake provider approval/dry-run/masking/recovery/audit/validation/failure), real
+  `test_desktop_windows_integration.py` (native Win32 fixture inspect/set_text/invoke/close +
+  renamed/closed fail-closed), `DesktopPage.test.tsx`, updated App/Results tests/fixtures.
+### Docs
+- `docs/PHASE_8_REPORT.md`, Phase 8 checkboxes in `docs/PHASE_PLAN.md`, `README.md` and
+  `.env.example` (Phase 8 settings), `.hermes/{ARCHITECTURE,SECURITY,TEST_PLAN,
+  DEVELOPMENT_STATUS,Handoff}.md` updated; readable document export decision resolved to `.docx`.
+### Fixed (from independent Phase 8 review)
+- Approval no longer leaves `approved` rows with raw typed text on crash: pending->executing in
+  one conditional UPDATE, recovery covers `executing`/`approved` and scrubs text.
+- CSV headers formula-neutralized; duplicate/fixed-column header collisions disambiguated;
+  xlsx/docx secret tests scan decompressed XML; masking text_chars idempotent; export delete
+  reports unlink failure and deletes file first; task delete cleans export files; export routes
+  run in threadpool; frontend duplicate-target index + stale-response guards + null size display.
+- Follow-up re-review fixes: dry-run busy state clears when inputs invalidate an in-flight preview
+  (no wedged UI); duplicate-control index computed from effective trimmed/omitted selector fields;
+  Edit targets default to `set_text`; literal `***` typed text counted correctly; TS
+  `size_bytes` accepts null; real UIA integration test for target-control rename fail-closed.
+
 ## [Phase 7] - 2027-01-02 - Voice
 ### Added
 - `backend/meridian/voice/` package: script/style detection + TTS segmentation + unclear-speech

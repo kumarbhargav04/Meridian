@@ -2,7 +2,7 @@
 
 Phase 1 introduces the foundation tables: tasks, task_events, audit_logs and settings.
 Further tables (plans, visited_pages, sources, claims, claim_verifications, approvals,
-browser_profiles, exports, llm_calls) are added by later migrations in Phases 3-8.
+browser_profiles, exports, llm_calls, desktop_actions) are added by later migrations in Phases 3-8.
 """
 
 from __future__ import annotations
@@ -212,3 +212,48 @@ class VisitedPage(Base):
     source: Mapped[str | None] = mapped_column(String(32), nullable=True)
     snippet: Mapped[str | None] = mapped_column(Text, nullable=True)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class Export(Base):
+    """Generated research exports for a task (Phase 8).
+
+    `file_path` stores only the server-generated filename inside the configured export
+    directory (`EXPORT_DIR`, default `data/exports`) so database rows never embed
+    absolute local paths or client-supplied path segments.
+    """
+
+    __tablename__ = "exports"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    task_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    format: Mapped[str] = mapped_column(String(16), nullable=False)
+    file_path: Mapped[str] = mapped_column(String(1024), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class DesktopActionRecord(Base):
+    """Desktop automation request, approval decision and execution outcome (Phase 8).
+
+    Desktop automation is deliberately separate from browser actions/tasks. Every
+    non-read-only desktop action is persisted as `pending_approval` and executed only
+    after an explicit human approval decision. Full typed text is held only while the
+    action is pending/executing and is scrubbed as soon as it settles.
+    """
+
+    __tablename__ = "desktop_actions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    risk_level: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending_approval", index=True)
+    request_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    preview_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    result_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

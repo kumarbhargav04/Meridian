@@ -255,3 +255,42 @@ Each phase report ends with a `BLOCKED / NOT TESTED` table listing anything not 
 - Full gate `scripts/test_all.ps1` -> 7/7 PASS (Rust fmt/clippy/test/build, pytest,
   vitest, frontend build), exit 0; pytest 310 passed / 3 skipped (pre-existing live NIM + live
   research BLOCKED opt-ins), focused voice suite 65 passed, cargo 43 passed, vitest 51 passed.
+
+## 12. Phase 8 test notes (implemented)
+- **Focused backend suites:** `backend/tests/test_exports_api.py` (formats/validation; parametrized
+  xlsx/csv/json/docx roundtrip: reopen xlsx with openpyxl, csv with csv.reader, json with json,
+  docx with python-docx; secrets absent from raw downloads AND decompressed xlsx/docx XML;
+  formula injection neutralized in xlsx text cells and CSV cells/headers; unique headers;
+  audit log without secrets; path traversal/invalid path/missing file; empty-result task; delete
+  removes file/row then 404; task deletion removes generated export files), `test_desktop_api.py`
+  (deterministic fake provider: capabilities/technology evaluation, disabled/unavailable 503,
+  window list/inspect no values, dry-run masking/no persistence/no execution, strict schema
+  validation, request persists pending 202 and masks text, reject scrubs DB and never executes,
+  approve executes once with exact stored bindings and scrubs DB, invoke/focus/close, unsupported
+  action rejected without row, execution failure mapping/scrub, unexpected error generic 500,
+  startup recovery fails `executing` and legacy `approved` rows scrubbing text while leaving
+  pending, idempotent mask count + literal `***` counted once, audit actions and separation
+  from browser/task approvals),
+  `test_desktop_windows_integration.py` (real Windows + real pywinauto UIA + native Win32
+  fixture: live capabilities/probe, window list, inspect Edit/Button/password with supports flags
+  and no values, dry-run masking, approve set_text writes real text, approve invoke writes
+  fixture JSON `{"clicks":1,"text":"meridian-real-desktop"}`, target-control-renamed approval
+  fails closed 409 `target_changed` and executes nothing, renamed-window approval fails
+  closed 409 `window_changed` and executes nothing, pending action after close fails closed 409
+  and scrubs text, approved close_window closes fixture; audit details contain no typed text;
+  skipped on non-Windows or unavailable UIA).
+- **Frontend tests:** `DesktopPage.test.tsx` (capabilities/tech eval/unavailable state, inspect
+  window + password flag + target select, dry-run preview/button gating, request 202 -> approve/
+  reject/decision reason, masked typed-text count only in history, changed-window 409 failure
+  refresh, stale dry-run busy-state recovery, duplicate-control effective-selector index, Edit
+  target default `set_text`), `ResultsPage.test.tsx` (export create/list/download href/delete + error state),
+  `App.test.tsx` (10 sections including Desktop Automation, footer Phase 8, real page not
+  placeholder).
+- **Real desktop probe/manual evidence:** Windows 10.0.26300 interactive desktop; pywinauto UIA
+  probe ~33 ms, 7 windows; native fixture Inspect 9 elements, Button invoke + Edit set_text
+  verified by fixture JSON. Real-provider integration test executed and passed on this host.
+- **Honest NOT TESTED:** third-party custom-drawn apps (UIA exposes few controls), real
+  credential-entry/blocked-workflow scenarios (no such automation exists), multi-process
+  concurrent approval race (single-use conditional UPDATE covered by DB semantics/tests in-process
+  only; no multi-process race harness), non-Windows providers (adapter reports unavailable),
+  PDF export (not implemented; `.docx` is readable document format).

@@ -78,6 +78,16 @@ class Settings(BaseSettings):
     x_bearer_token: SecretStr | None = None
     research_http_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
 
+    # --- Desktop automation & exports (Phase 8) ---
+    # Enabled by default; usable only on Windows when pywinauto/UIA is available. Set
+    # DESKTOP_ENABLED=false to turn the endpoints off (they then return 503 desktop_disabled).
+    # Every desktop action request is dry-run validated and requires explicit human approval.
+    desktop_enabled: bool = True
+    desktop_max_windows: int = Field(default=100, ge=1, le=500)
+    desktop_max_elements: int = Field(default=250, ge=1, le=1000)
+    # Optional override for export storage; defaults to <data_dir>/exports (gitignored).
+    export_dir: Path | None = None
+
     # --- Task orchestration ---
     task_max_concurrent: int = Field(default=2, ge=1, le=8)
     task_max_sites: int = Field(default=3, ge=1, le=6)
@@ -174,6 +184,10 @@ class Settings(BaseSettings):
     @property
     def x_configured(self) -> bool:
         return bool(self.x_bearer_token and self.x_bearer_token.get_secret_value().strip())
+
+    @property
+    def resolved_export_dir(self) -> Path:
+        return self.export_dir if self.export_dir is not None else self.data_dir / "exports"
 
     @property
     def resolved_voice_model_dir(self) -> Path:

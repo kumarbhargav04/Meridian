@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, type ResultRecord, type Task, type TaskResultsResponse } from '../api/client';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  api,
+  type ExportFormat,
+  type ExportRecord,
+  type ResultRecord,
+  type Task,
+  type TaskResultsResponse,
+} from '../api/client';
 import { StatusPill } from '../components/StatusPill';
 import { TaskPicker, formatTime, taskStatusLabel, toneForTaskStatus } from '../components/TaskBits';
 import {
@@ -13,6 +20,20 @@ import { useSelectedTaskId } from '../state/selectedTask';
 
 interface ResultsPageProps {
   onNavigate: (section: string) => void;
+}
+
+const EXPORT_FORMATS: Array<{ value: ExportFormat; label: string }> = [
+  { value: 'xlsx', label: 'Excel workbook (.xlsx)' },
+  { value: 'csv', label: 'CSV records (.csv)' },
+  { value: 'json', label: 'JSON dataset (.json)' },
+  { value: 'docx', label: 'Readable document (.docx)' },
+];
+
+function formatBytes(value: number | null | undefined): string {
+  if (value === undefined || value === null) return '-';
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function recordColumns(results: TaskResultsResponse, records: ResultRecord[]): string[] {
@@ -35,6 +56,12 @@ export function ResultsPage({ onNavigate }: ResultsPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showJsonSchema, setShowJsonSchema] = useState(false);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('xlsx');
+  const [exports, setExports] = useState<ExportRecord[]>([]);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const selectedTaskRef = useRef(selectedTaskId);
+  selectedTaskRef.current = selectedTaskId;
 
   const loadTasks = useCallback(async () => {
     try {
@@ -64,14 +91,69 @@ export function ResultsPage({ onNavigate }: ResultsPageProps) {
     }
   }, []);
 
+  const loadExports = useCallback(async (taskId: string) => {
+    if (!taskId) {
+      setExports([]);
+      setExportError(null);
+      return;
+    }
+    try {
+      const data = await api.listTaskExports(taskId);
+      if (selectedTaskRef.current !== taskId) return;
+      setExports(data.exports);
+      setExportError(null);
+    } catch (err) {
+      if (selectedTaskRef.current !== taskId) return;
+      setExports([]);
+      setExportError(err instanceof Error ? err.message : 'Unable to load exports');
+    }
+  }, []);
+
   useEffect(() => {
     void loadTasks();
   }, [loadTasks]);
 
   useEffect(() => {
     setShowJsonSchema(false);
+    setExports([]);
+    setExportError(null);
     void loadResults(selectedTaskId);
-  }, [selectedTaskId, loadResults]);
+    void loadExports(selectedTaskId);
+  }, [selectedTaskId, loadResults, loadExports]);
+
+  const createExport = async () => {
+    const taskId = selectedTaskId;
+    if (!taskId) return;
+    setExporting(true);
+    setExportError(null);
+    setNotice(null);
+    try {
+      const created = await api.createTaskExport(taskId, exportFormat);
+      if (selectedTaskRef.current !== taskId) return;
+      setExports((current) => [created, ...current.filter((item) => item.id !== created.id)]);
+      setNotice(`Export generated: ${created.filename}`);
+    } catch (err) {
+      if (selectedTaskRef.current !== taskId) return;
+      setExportError(err instanceof Error ? err.message : 'Unable to generate export');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const deleteExport = async (exportId: string) => {
+    const taskId = selectedTaskId;
+    setExportError(null);
+    setNotice(null);
+    try {
+      await api.deleteExport(exportId);
+      if (selectedTaskRef.current !== taskId) return;
+      setExports((current) => current.filter((item) => item.id !== exportId));
+      setNotice('Export deleted.');
+    } catch (err) {
+      if (selectedTaskRef.current !== taskId) return;
+      setExportError(err instanceof Error ? err.message : 'Unable to delete export');
+    }
+  };
 
   const columns = useMemo(
     () => (results ? recordColumns(results, results.records) : []),
@@ -388,6 +470,95 @@ export function ResultsPage({ onNavigate }: ResultsPageProps) {
               <pre className="report-markdown">{results.report_markdown}</pre>
             ) : (
               <p className="muted">No report was generated for this task.</p>
+            )}
+          </div>
+
+          <div className="card" aria-labelledby="exports-title">
+            <div className="card-title-row">
+              <h2 id="exports-title">Exports</h2>
+              <span className="pill pill-neutral">Redacted &middot; no cookies or tokens</span>
+            </div>
+            <p className="small-note">
+              Generate server-side files from this task&rsquo;s results and evidence: Excel workbook
+              (.xlsx), CSV records (.csv), JSON dataset (.json) or a readable Word document (.docx).
+              Exports omit task configuration, cookies, headers and API keys.
+            </p>
+            <form
+              className="voice-speak-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void createExport();
+              }}
+            >
+              <label className="field-label" htmlFor="export-format">
+                Export format
+                <select
+                  id="export-format"
+                  className="select-input"
+                  value={exportFormat}
+                  onChange={(event) => setExportFormat(event.target.value as ExportFormat)}
+                  disabled={exporting}
+                >
+                  {EXPORT_FORMATS.map((format) => (
+                    <option key={format.value} value={format.value}>
+                      {format.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={exporting || !selectedTaskId}
+              >
+                {exporting ? 'Generating export...' : 'Create export'}
+              </button>
+            </form>
+            {exportError && <p className="small-note error-text">Export error: {exportError}</p>}
+            {exports.length === 0 ? (
+              <p className="muted">No exports generated for this task yet.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table" aria-label="Generated exports">
+                  <thead>
+                    <tr>
+                      <th>File</th>
+                      <th>Format</th>
+                      <th>Size</th>
+                      <th>Created</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {exports.map((item) => (
+                      <tr key={item.id}>
+                        <td className="mono small-cell">{item.filename}</td>
+                        <td>{item.label || item.format}</td>
+                        <td>{formatBytes(item.size_bytes)}</td>
+                        <td>{formatTime(item.created_at)}</td>
+                        <td>
+                          <div className="export-actions">
+                            <a
+                              className="btn btn-secondary btn-small"
+                              href={item.download_url}
+                              download={item.filename}
+                            >
+                              Download
+                            </a>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-small"
+                              onClick={() => void deleteExport(item.id)}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         </>

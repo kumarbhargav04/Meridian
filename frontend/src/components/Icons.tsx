@@ -45,6 +45,12 @@ const paths: Record<string, ReactNode> = {
       <path d="M5 11a7 7 0 0014 0M12 18v3M8.5 21h7" />
     </>
   ),
+  desktop: (
+    <>
+      <rect x="2.5" y="4" width="19" height="12.5" rx="2" />
+      <path d="M8 20h8M12 16.5V20" />
+    </>
+  ),
   settings: (
     <>
       <path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4" />

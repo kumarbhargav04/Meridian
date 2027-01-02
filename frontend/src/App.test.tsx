@@ -2,7 +2,13 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App, sections } from './App';
-import { defaultSettings, healthyResponse, jsonResponse, voiceStatus } from './test/fixtures';
+import {
+  defaultSettings,
+  desktopCapabilities,
+  healthyResponse,
+  jsonResponse,
+  voiceStatus,
+} from './test/fixtures';
 
 function mockApi() {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
@@ -10,6 +16,9 @@ function mockApi() {
     if (url === '/api/health') return Promise.resolve(jsonResponse(healthyResponse));
     if (url === '/api/settings') return Promise.resolve(jsonResponse(defaultSettings));
     if (url === '/api/voice/status') return Promise.resolve(jsonResponse(voiceStatus));
+    if (url === '/api/desktop/capabilities') return Promise.resolve(jsonResponse(desktopCapabilities));
+    if (url === '/api/desktop/windows') return Promise.resolve(jsonResponse({ windows: [], window_count: 0 }));
+    if (url.startsWith('/api/desktop/actions')) return Promise.resolve(jsonResponse({ actions: [] }));
     if (url.startsWith('/api/tasks')) return Promise.resolve(jsonResponse({ tasks: [], counts: { total: 0 } }));
     return Promise.resolve(jsonResponse({ detail: 'not found' }, 404));
   });
@@ -27,14 +36,14 @@ describe('App shell', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders all nine primary sections in the sidebar', () => {
+  it('renders all ten primary sections in the sidebar', () => {
     mockApi();
     render(<App />);
     const nav = screen.getByRole('complementary', { name: /primary navigation/i });
     for (const section of sections) {
       expect(nav.textContent).toContain(section.label);
     }
-    expect(sections).toHaveLength(9);
+    expect(sections).toHaveLength(10);
   });
 
   it('navigates to System Health and shows live service data', async () => {
@@ -92,7 +101,18 @@ describe('App shell', () => {
     expect(screen.queryByText(/Planned · Phase 7/)).not.toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Connect voice session' })).toBeInTheDocument();
     expect(screen.getAllByText(/Voice is processed locally/i).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Phase 7 · Voice Assistant/)).toBeInTheDocument();
+    expect(screen.getByText(/Phase 8 · Desktop & Exports/)).toBeInTheDocument();
+  });
+
+  it('navigates to the real Desktop Automation page', async () => {
+    mockApi();
+    render(<App />);
+    await userEvent.click(screen.getByRole('button', { name: 'Desktop Automation' }));
+    expect(await screen.findByRole('heading', { name: 'Desktop Automation' })).toBeInTheDocument();
+    expect(screen.getByText(/separate from browser automation/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Desktop UI Automation test provider ready/i)).toBeInTheDocument();
+    expect(screen.queryByText(/not implemented yet/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Phase 8 · Desktop & Exports/)).toBeInTheDocument();
   });
 
   it('dashboard renders the real system snapshot from the API', async () => {

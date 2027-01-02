@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Icon } from './components/Icons';
 import { DashboardPage } from './pages/DashboardPage';
+import { DesktopPage } from './pages/DesktopPage';
 import { EvidencePage } from './pages/EvidencePage';
 import { HealthPage } from './pages/HealthPage';
 import { HistoryPage } from './pages/HistoryPage';
@@ -25,6 +26,7 @@ export const sections: Section[] = [
   { id: 'evidence', label: 'Evidence Viewer', icon: 'evidence', group: 'workspace' },
   { id: 'history', label: 'Task History', icon: 'history', group: 'workspace' },
   { id: 'voice', label: 'Voice Assistant', icon: 'voice', group: 'extend' },
+  { id: 'desktop', label: 'Desktop Automation', icon: 'desktop', group: 'extend' },
   { id: 'settings', label: 'Settings', icon: 'settings', group: 'system' },
   { id: 'health', label: 'System Health', icon: 'health', group: 'system' },
 ];
@@ -62,6 +64,7 @@ export function App() {
     if (active === 'evidence') return <EvidencePage onNavigate={navigate} />;
     if (active === 'history') return <HistoryPage onNavigate={navigate} />;
     if (active === 'voice') return <VoicePage onNavigate={navigate} />;
+    if (active === 'desktop') return <DesktopPage />;
     if (active === 'health') return <HealthPage />;
     if (active === 'settings') return <SettingsPage />;
     return <DashboardPage onNavigate={navigate} />;
@@ -105,7 +108,7 @@ export function App() {
         </nav>
 
         <div className="sidebar-footer">
-          <div className="footer-badge">Phase 7 · Voice Assistant</div>
+          <div className="footer-badge">Phase 8 · Desktop & Exports</div>
           <div className="footer-note">Local-only · v0.1.0</div>
         </div>
       </aside>

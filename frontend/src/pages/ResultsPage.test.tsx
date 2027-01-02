@@ -22,6 +22,9 @@ function mockResultsApi(overrides: Record<string, () => Response> = {}) {
       resultsCalls += 1;
       return Promise.resolve(jsonResponse(sampleResults));
     }
+    if (method === 'GET' && url === '/api/tasks/task-1/exports') {
+      return Promise.resolve(jsonResponse({ task_id: 'task-1', exports: [] }));
+    }
     return Promise.resolve(jsonResponse({ error: { code: 'not_found', message: 'not found' } }, 404));
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -121,6 +124,73 @@ describe('ResultsPage', () => {
     expect(screen.getByText('No structured records were extracted for this task.')).toBeInTheDocument();
     expect(screen.getByText('No report was generated for this task.')).toBeInTheDocument();
     expect(screen.getByText('no claim could be verified')).toBeInTheDocument();
+  });
+
+  it('creates, downloads and deletes server-side exports', async () => {
+    const exportRecord = {
+      id: 'export-1',
+      task_id: 'task-1',
+      format: 'docx',
+      filename: 'meridian-task-1-report.docx',
+      label: 'Readable document (.docx)',
+      download_url: '/api/exports/export-1/download',
+      created_at: '2026-12-30T10:05:00+00:00',
+      size_bytes: 2048,
+    };
+    const handle = mockResultsApi({
+      'POST /api/tasks/task-1/exports': () => jsonResponse(exportRecord, 201),
+      'DELETE /api/exports/export-1': () =>
+        jsonResponse({ deleted: true, export_id: 'export-1' }),
+    });
+    render(<ResultsPage onNavigate={() => undefined} />);
+    await screen.findByRole('option', { name: /Fixture research task/ });
+    await userEvent.selectOptions(screen.getByLabelText('Task'), 'task-1');
+    expect(await screen.findByRole('heading', { name: 'Exports' })).toBeInTheDocument();
+    expect(screen.getByText(/No exports generated for this task yet/i)).toBeInTheDocument();
+
+    await userEvent.selectOptions(screen.getByLabelText('Export format'), 'docx');
+    await userEvent.click(screen.getByRole('button', { name: 'Create export' }));
+
+    const created = await screen.findByText('meridian-task-1-report.docx');
+    expect(created).toBeInTheDocument();
+    expect(screen.getByText(/Export generated: meridian-task-1-report.docx/)).toBeInTheDocument();
+    expect(screen.getAllByText('Readable document (.docx)').length).toBeGreaterThan(0);
+    const postCall = handle.calls.find(
+      (call) => call.method === 'POST' && call.url === '/api/tasks/task-1/exports',
+    );
+    expect(postCall).toBeTruthy();
+    const createCall = handle.fetchMock.mock.calls.find(
+      (call) => String(call[0]) === '/api/tasks/task-1/exports' && call[1]?.method === 'POST',
+    );
+    expect(JSON.parse(String(createCall?.[1]?.body))).toEqual({ format: 'docx' });
+
+    const download = screen.getByRole('link', { name: 'Download' });
+    expect(download).toHaveAttribute('href', '/api/exports/export-1/download');
+    expect(download).toHaveAttribute('download', 'meridian-task-1-report.docx');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() =>
+      expect(screen.queryByText('meridian-task-1-report.docx')).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText('Export deleted.')).toBeInTheDocument();
+    expect(
+      handle.calls.some(
+        (call) => call.method === 'DELETE' && call.url === '/api/exports/export-1',
+      ),
+    ).toBe(true);
+  });
+
+  it('shows an error when export creation fails', async () => {
+    mockResultsApi({
+      'POST /api/tasks/task-1/exports': () =>
+        jsonResponse({ error: { code: 'export_failed', message: 'Could not write export' } }, 500),
+    });
+    render(<ResultsPage onNavigate={() => undefined} />);
+    await screen.findByRole('option', { name: /Fixture research task/ });
+    await userEvent.selectOptions(screen.getByLabelText('Task'), 'task-1');
+    await screen.findByRole('heading', { name: 'Exports' });
+    await userEvent.click(screen.getByRole('button', { name: 'Create export' }));
+    expect(await screen.findByText(/Export error: Could not write export/)).toBeInTheDocument();
   });
 
   it('reports backend errors when results cannot be loaded', async () => {

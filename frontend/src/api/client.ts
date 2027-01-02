@@ -454,6 +454,166 @@ export interface VoiceSynthesizeResponse {
   session_id?: string;
 }
 
+export type ExportFormat = 'xlsx' | 'csv' | 'json' | 'docx';
+
+export interface ExportRecord {
+  id: string;
+  task_id: string;
+  format: ExportFormat;
+  filename: string;
+  label: string;
+  download_url: string;
+  created_at: string | null;
+  size_bytes?: number | null;
+}
+
+export interface ExportListResponse {
+  task_id: string;
+  exports: ExportRecord[];
+}
+
+export interface DesktopRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface DesktopWindow {
+  handle: number;
+  title: string;
+  control_type: string;
+  class_name: string;
+  process_id: number;
+  rect: DesktopRect | null;
+  visible: boolean;
+}
+
+export interface DesktopFingerprint {
+  path: string;
+  control_type: string;
+  name: string;
+  automation_id: string;
+  class_name: string;
+}
+
+export interface DesktopElement {
+  path: string;
+  depth: number;
+  control_type: string;
+  name: string;
+  automation_id: string;
+  class_name: string;
+  enabled: boolean;
+  visible: boolean;
+  rect: DesktopRect | null;
+  is_password: boolean;
+  supports: { invoke: boolean; set_text: boolean };
+  fingerprint: DesktopFingerprint;
+  match_count?: number;
+}
+
+export interface DesktopInspectResponse {
+  window: DesktopWindow;
+  elements: DesktopElement[];
+  element_count: number;
+  truncated: boolean;
+  max_depth: number;
+  max_elements: number;
+}
+
+export interface DesktopTechnology {
+  name: string;
+  kind: string;
+  licence: string;
+  decision: string;
+  rationale: string;
+  version?: string | null;
+  available?: boolean;
+}
+
+export interface DesktopCapabilities {
+  product: string;
+  platform: string;
+  supported_platform: boolean;
+  provider: string;
+  provider_id: string;
+  backend: string;
+  available: boolean;
+  enabled: boolean;
+  usable: boolean;
+  detail: string;
+  probe_window_count: number;
+  probe_ms: number;
+  versions: Record<string, string | null>;
+  available_modules: Record<string, boolean>;
+  technologies: DesktopTechnology[];
+  limitations: string[];
+  capabilities: {
+    inspection: boolean;
+    dry_run: boolean;
+    approval_gated_execution: boolean;
+    actions: string[];
+    coordinate_input: boolean;
+    screen_capture: boolean;
+    keyboard_hooks: boolean;
+  };
+  max_windows: number;
+  max_elements: number;
+  max_depth: number;
+}
+
+export interface DesktopSelector {
+  control_type?: string;
+  name?: string;
+  automation_id?: string;
+  class_name?: string;
+  index?: number;
+}
+
+export type DesktopActionKind = 'focus_window' | 'invoke' | 'set_text' | 'close_window';
+
+export interface DesktopActionRequest {
+  action: DesktopActionKind;
+  window_handle: number;
+  target?: DesktopSelector;
+  text?: string;
+}
+
+export interface DesktopPreview {
+  dry_run: boolean;
+  action: DesktopActionKind;
+  risk_level: string;
+  approval_required: boolean;
+  executable: boolean;
+  reason: string;
+  safety_reason: string;
+  predicted_effect: string;
+  window: DesktopWindow;
+  target: DesktopElement | null;
+  match_count: number;
+  checks: string[];
+  checked_at: string;
+  text_chars?: number;
+}
+
+export interface DesktopActionRecord {
+  id: string;
+  action: DesktopActionKind;
+  risk_level: string;
+  status: string;
+  request: Record<string, unknown>;
+  preview: Partial<DesktopPreview> & Record<string, unknown>;
+  result: Record<string, unknown> | null;
+  error: string | null;
+  decision_reason: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  created_at: string | null;
+  finished_at: string | null;
+  approval_required: boolean;
+}
+
 export function voiceWebSocketUrl(): string {
   const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
   // The dev server proxies /api (including WebSockets) to the FastAPI backend.
@@ -603,4 +763,36 @@ export const api = {
   getVoiceStatus: () => request<VoiceStatusResponse>('/api/voice/status'),
   synthesizeSpeech: (text: string, language: VoiceLanguage = 'en', signal?: AbortSignal) =>
     post<VoiceSynthesizeResponse>('/api/voice/synthesize', { text, language }, signal),
+
+  // Exports (Phase 8)
+  createTaskExport: (taskId: string, format: ExportFormat) =>
+    post<ExportRecord>(`/api/tasks/${encodeURIComponent(taskId)}/exports`, { format }),
+  listTaskExports: (taskId: string) =>
+    request<ExportListResponse>(`/api/tasks/${encodeURIComponent(taskId)}/exports`),
+  deleteExport: (exportId: string) =>
+    request<{ deleted: boolean; export_id: string }>(
+      `/api/exports/${encodeURIComponent(exportId)}`,
+      { method: 'DELETE' },
+    ),
+
+  // Desktop automation (Phase 8) - separate from browser automation
+  getDesktopCapabilities: () => request<DesktopCapabilities>('/api/desktop/capabilities'),
+  listDesktopWindows: () =>
+    request<{ windows: DesktopWindow[]; window_count: number }>('/api/desktop/windows'),
+  inspectDesktopWindow: (handle: number) =>
+    request<DesktopInspectResponse>(`/api/desktop/windows/${handle}`),
+  dryRunDesktopAction: (payload: DesktopActionRequest) =>
+    post<DesktopPreview>('/api/desktop/dry-run', payload),
+  requestDesktopAction: (payload: DesktopActionRequest) =>
+    post<{ action: DesktopActionRecord; approval_required: boolean; message: string }>(
+      '/api/desktop/actions',
+      payload,
+    ),
+  listDesktopActions: () =>
+    request<{ actions: DesktopActionRecord[] }>('/api/desktop/actions?limit=100'),
+  decideDesktopAction: (actionId: string, decision: 'approve' | 'reject', reason?: string) =>
+    post<{ action: DesktopActionRecord }>(
+      `/api/desktop/actions/${encodeURIComponent(actionId)}/decision`,
+      { decision, ...(reason ? { reason } : {}) },
+    ),
 };

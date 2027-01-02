@@ -13,7 +13,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from meridian.api import routes_browser, routes_health, routes_settings, routes_tasks, routes_voice
+from meridian.api import (
+    routes_browser,
+    routes_desktop,
+    routes_exports,
+    routes_health,
+    routes_settings,
+    routes_tasks,
+    routes_voice,
+)
+from meridian.desktop.service import DesktopService
+from meridian.reports.service import ExportService
 from meridian.core.config import REPO_ROOT, Settings, get_settings
 from meridian.core.logging import configure_logging, get_logger, log_context, log_extra
 from meridian.core.redaction import redact
@@ -50,6 +60,7 @@ def create_app(
     browser_provider: object | None = None,
     research_transport: object | None = None,
     voice_backend: object | None = None,
+    desktop_provider: object | None = None,
 ) -> FastAPI:
     """Build the FastAPI app.
 
@@ -91,6 +102,13 @@ def create_app(
             research_transport=research_transport,
         )
         app.state.tasks = runner
+        app.state.exports = ExportService(settings, app.state.session_factory)
+        app.state.desktop = DesktopService(
+            settings,
+            app.state.session_factory,
+            provider=desktop_provider,
+        )
+        app.state.desktop.recover_interrupted()
         await runner.start()
         if voice_backend is None:
             app.state.voice = build_voice_service(settings, runner, app.state.session_factory)
@@ -172,6 +190,8 @@ def create_app(
     app.include_router(routes_tasks.router, prefix="/api")
     app.include_router(routes_browser.router, prefix="/api")
     app.include_router(routes_voice.router, prefix="/api")
+    app.include_router(routes_exports.router, prefix="/api")
+    app.include_router(routes_desktop.router, prefix="/api")
 
     @app.get("/api", include_in_schema=False)
     async def api_root() -> dict[str, str]:

@@ -14,6 +14,10 @@ dependencies = [
     "langgraph>=1.0",
     "langgraph-checkpoint-sqlite>=3.0",
     "aiosqlite>=0.20",
+    # Phase 8: safe exports (xlsx/docx) and Windows UI Automation desktop adapter.
+    "openpyxl>=3.1",
+    "python-docx>=1.1",
+    "pywinauto>=0.6.9; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

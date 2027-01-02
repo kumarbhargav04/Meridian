@@ -378,9 +378,7 @@ Meridian/
 | R11 | Single-user local app vs. future multi-user | Security | Loopback binding + engine token + no auth scope (Google login/OTP out of scope); note in SECURITY.md. |
 | R12 | Windows UI automation focus stealing / permissions | Phase 8 | Approval-gated, dry-run inspection first, no destructive defaults. |
 
-Unresolved decisions: exact document format for report export (docx vs markdown→PDF) — decide in
-Phase 8; frontend component/E2E test stack (Vitest + Testing Library + Playwright) — confirm in
-Phase 1; default LLM model — confirm in Phase 3.
+Resolved decisions: readable document export format is `.docx` via `python-docx` (client-side `.md` download remains) — confirmed in Phase 8; frontend component/E2E test stack (Vitest + Testing Library + Playwright) — confirmed in Phase 1; default LLM model — confirmed in Phase 3.
 
 ## 11. Phase 1 implementation notes (decisions made during build)
 
@@ -795,3 +793,73 @@ no visible window for manual CAPTCHA handoff).
   `docs/voice_eval_results.json` (local paths sanitised) and `docs/VOICE_EVALUATION.md`). Not
   tested/documented: whisper.cpp, AI4Bharat IndicF5, real Tenglish human speech, physical
   microphone.
+
+## 19. Phase 8 desktop automation and exports
+- **Technology evaluation** (`backend/meridian/desktop/provider.py`, exposed via
+  `GET /api/desktop/capabilities` and the Desktop Automation UI): Windows UI Automation is the
+  chosen OS accessibility API; `pywinauto` 0.6.9 `uia` backend is the primary adapter (live
+  probe, ~ms, real window/control inspection, Invoke/Value patterns); `uiautomation` 2.0.29 is
+  evaluated as an alternative (not adopted, fewer high-level wrappers); `pyautogui` coordinate
+  input/screenshots, AutoHotkey/AutoIt and WinAppDriver are recorded as rejected/not adopted
+  (no coordinate/keyboard-hook/screen-capture surface). Capabilities report live
+  `available`/`usable`, package versions, probe latency/window count, limits and limitations.
+- **Backend module** (`backend/meridian/desktop/{errors,schemas,provider,repository,service}.py`,
+  `api/routes_desktop.py`, migration `0005_phase8_desktop_exports.py`): separate `desktop_actions`
+  table and `/api/desktop/*` routes, independent of browser actions/tasks/approvals. Strict
+  Pydantic schemas: `focus_window`, `invoke`, `set_text`, `close_window` with target selector
+  (`control_type`/`name`/`automation_id`/`class_name`/`index`), text limits/control-char checks,
+  `extra="forbid"`. Read-only `GET windows`, `GET windows/{handle}` inspection returns UIA
+  metadata only (never control values; password flag included) and `POST dry-run` previews
+  effect/risk/checks/masks text. `POST /api/desktop/actions` persists `pending_approval` only;
+  `POST /api/desktop/actions/{id}/decision` approves/rejects. Approval is a conditional DB
+  UPDATE `pending_approval -> executing` (single-use across processes) then provider execution
+  re-verifies window binding (handle/pid/class/title/control_type) and target fingerprint
+  (path/control_type/name/automation_id/class_name/is_password), failing closed (`window_changed`/
+  `target_changed` 409) if anything changed; `close_window`/`focus_window` supported with
+  honest provider errors. Reject never executes; both settle and scrub typed text from SQLite
+  (API always masks `text` as `***` with `text_chars` preserved idempotently). Startup recovery
+  fails `executing`/`approved` rows (`interrupted_by_restart`) and scrubs text. Audit actions:
+  `desktop.window.inspect`, `desktop.action.dry_run`, `desktop.action.request`,
+  `desktop.action.decision`, `desktop.action.executed`, `desktop.action.recover`.
+- **Exports module** (`backend/meridian/reports/{errors,builders,service}.py`,
+  `api/routes_exports.py`, `Export` model): whitelisted task result fields + visited pages,
+  recursively `redact_mapping`-redacted; `xlsx` (Summary/Records/Claims/Sources/Report via
+  openpyxl), `csv` (record rows via stdlib csv, UTF-8 BOM, formula prefix neutralized on cells
+  and headers, unique headers), `json` (full redacted structured dataset) and readable `docx`
+  (report markdown → headings/lists, metadata, verification summary, records/claims/sources
+  tables via python-docx). Formula-like strings in xlsx forced to text `data_type="s"`;
+  XML-illegal chars stripped. Files are stored under `EXPORT_DIR` (default `data/exports`) with
+  server-generated basenames, written atomically via temp file + `os.replace`, served with
+  attachment media types and validated against path traversal (strict basename + resolved parent
+  check) on download/delete. Delete removes file before DB row (honest failure); task delete
+  cleans up export files before cascade; `export.create`/`export.delete` audited. Endpoints are
+  sync `def` (FastAPI threadpool): `GET /api/export-formats`, `POST/GET /api/tasks/{id}/exports`,
+  `GET /api/exports/{id}/download`, `DELETE /api/exports/{id}`.
+- **Config:** `DESKTOP_ENABLED` (default true; false -> 503 `desktop_disabled`),
+  `DESKTOP_MAX_WINDOWS`, `DESKTOP_MAX_ELEMENTS`, `EXPORT_DIR`; migration `0005` creates `exports`
+  and `desktop_actions` tables/indexes; backend dependencies `openpyxl`, `python-docx`,
+  `pywinauto` (Windows marker).
+- **Frontend:** `DesktopPage.tsx` (capabilities/technology evaluation/limitations, live window
+  list + control tree inspection with password flags, target selector populated with duplicate
+  index, dry-run preview, request-approval workflow gated on fresh executable dry-run, pending
+  desktop action cards with optional reason + Approve/Reject, masked typed-text count only,
+  stale-response guard, honest unavailable/disabled states); `ResultsPage.tsx` adds server-side
+  export format select, create, list with size, download link, delete with per-task stale-response
+  guard; `App.tsx` adds Desktop Automation nav section and Phase 8 footer; `Icons.tsx` desktop
+  icon; CSS additions; new `DesktopPage.test.tsx`, updated `App.test.tsx`, `ResultsPage.test.tsx`,
+  fixtures.
+- **Tests:** `backend/tests/test_exports_api.py` (formats/validation, parametrized xlsx/csv/json/
+  docx roundtrip reopening + decompressed XML secret scan + formula safety + delete + audit +
+  traversal/missing file + empty results + formula-safe/unique CSV headers + task-delete cleanup),
+  `test_desktop_api.py` (fake provider: capabilities, honest disabled/unavailable, dry-run
+  masking, schema validation, pending->reject/approve, binding/masking/scrub/audit, failure
+  mapping, recovery incl. legacy `approved`), `test_desktop_windows_integration.py` (real Win32
+  fixture via real pywinauto UIA: inspect, dry-run, approve set_text/invoke, renamed-window and
+  closed-window fail-closed, close); frontend `DesktopPage.test.tsx` + Results/App updates.
+- **Known limitations:** Windows-only real provider (non-Windows/tests use fake provider; honest
+  unavailable UI); inspection returns accessible UIA metadata only (custom-drawn apps expose
+  little); real provider integration test requires interactive Windows desktop; no coordinate
+  clicking/keyboard hooks/screen capture by design; desktop actions are not reachable from
+  LLM/task workflow (manual/explicit API only); `DOCX` is the readable document format (PDF not
+  implemented); export deletion of legacy orphaned files/failed unlink logged; live NIM still
+  BLOCKED without `NVIDIA_API_KEY`.

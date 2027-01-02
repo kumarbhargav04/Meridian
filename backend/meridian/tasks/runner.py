@@ -33,6 +33,7 @@ from meridian.core.config import Settings
 from meridian.core.logging import get_logger, log_extra
 from meridian.db.audit import write_audit
 from meridian.engine_client.process import EngineStartError, EngineSupervisor
+from meridian.reports.service import cleanup_task_export_files
 from meridian.tasks import repository as repo
 from meridian.tasks.events import TaskEventHub
 
@@ -362,6 +363,9 @@ class TaskRunner:
                     await self._checkpointer.adelete_thread(task_id)
             self._controls.pop(task_id, None)
             self._workers.pop(task_id, None)
+            cleanup_task_export_files(
+                self._session_factory, self._settings.resolved_export_dir, task_id
+            )
             repo.delete_task(self._session_factory, task_id)
 
     async def decide_approval(

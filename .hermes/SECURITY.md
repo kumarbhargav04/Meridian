@@ -96,10 +96,48 @@ will happen, where, and with what data.
   checkpoint → notify → user-approved continuation in Chromium preserving task state.
 
 ## 8. Desktop automation safety (Phase 8)
-- Separate module; not reachable from browser/LLM directly.
-- All actions are approval-gated; inspection/dry-run before execution; explicit allow-list of
-  approved workflows; audit logged.
-- No credential entry automation; no disabling of security controls.
+- Separate module (`backend/meridian/desktop/`, separate `desktop_actions` table, `/api/desktop/*`
+  routes, separate frontend page); not reachable from browser/LLM/task workflow and never reuses
+  browser/task approval rows.
+- Technology evaluation exposed in capabilities: Windows UI Automation (OS accessibility API,
+  chosen) via `pywinauto` `uia` backend primary adapter; `uiautomation` evaluated as alternative
+  (not adopted); `pyautogui` coordinate input/screenshots, AutoHotkey/AutoIt rejected;
+  WinAppDriver not adopted.
+- Allow-listed semantic actions only: `focus_window`, `invoke` (UIA Invoke pattern), `set_text`
+  (Edit Value/Text pattern), `close_window`. No coordinate clicking, keyboard hooks, screen
+  capture or direct execute endpoint. No credential-entry workflow / security-control disabling;
+  password controls are flagged (`is_password`, fail-closed labelling) and control values are
+  never returned.
+- Inspection and dry-run are read-only: return only UIA metadata (type/name/automation id/class/
+  state/rect/supported patterns); dry-run previews effect/risk/checks and executes nothing.
+- Every executing action is persisted as `pending_approval` and bound to window (handle/pid/
+  class/title/control_type) and target fingerprint (path/type/name/automation id/class/
+  is_password). Execution happens only via explicit approve on
+  `POST /api/desktop/actions/{id}/decision`; approval uses a conditional DB UPDATE
+  (`pending_approval -> executing`, single-use across processes); rejection never executes.
+- At execution the provider re-verifies the window binding and target fingerprint; renamed/
+  closed/changed windows or changed targets fail closed (`window_changed`/`target_changed` 409)
+  and nothing is executed. Startup recovery fails rows left `executing`/`approved` after a crash
+  (`interrupted_by_restart`) and scrubs typed text; nothing is auto-executed.
+- Typed text: masked as `***` with only `text_chars` in API responses/preview/audit logs (masking
+  idempotent); raw text retained server-side only while pending/executing and scrubbed from
+  SQLite as soon as the action settles (complete/fail/reject/recovery).
+- Audit actions: `desktop.window.inspect`, `desktop.action.dry_run`, `desktop.action.request`
+  (success/failure/denied), `desktop.action.decision`, `desktop.action.executed`,
+  `desktop.action.recover`; details exclude typed text and control values.
+- Limits: `DESKTOP_MAX_WINDOWS=100`, `DESKTOP_MAX_ELEMENTS=250`, inspect depth 6; disabled via
+  `DESKTOP_ENABLED=false` returns 503 `desktop_disabled`; honest `available`/`usable` state when
+  not Windows or `pywinauto` missing (no simulated desktop data).
+- Exports (`backend/meridian/reports/`): whitelisted task-result fields + visited pages only
+  (never task config, cookies, headers, API keys or env), entire dataset passed through
+  `redact_mapping` before serialization; real xlsx/csv/json/docx generated and reopened in tests;
+  xlsx formula-like strings forced to text `data_type="s"`; CSV cells and headers formula-prefix
+  neutralized (`'`); XML-illegal characters stripped; unique headers; files stored under
+  `EXPORT_DIR` (default `data/exports`) with server-generated basenames, atomic temp-file write +
+  `os.replace`, strict basename + resolved-parent path-traversal checks on download/delete; delete
+  unlinks file before DB row and task deletion cleans up export files; `export.create`/
+  `export.delete` audited. No cookies/tokens/secrets in exports: tests scan raw downloads and
+  decompressed xlsx/docx XML.
 
 ## 9. Voice privacy
 - Raw audio not stored by default; buffers cleared after transcription. Meridian's voice code

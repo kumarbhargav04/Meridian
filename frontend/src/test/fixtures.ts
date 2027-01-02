@@ -1,5 +1,6 @@
 import type {
   Approval,
+  DesktopCapabilities,
   BrowserActionRecord,
   BrowserChallenge,
   EvidenceClaim,
@@ -510,4 +511,45 @@ export const sampleEvidence: TaskEvidenceResponse = {
   research_results: [],
   verification_summary: sampleResults.verification_summary,
   report_markdown: sampleResults.report_markdown,
+};
+
+export const desktopCapabilities: DesktopCapabilities = {
+  product: 'Meridian Desktop Automation (test provider)',
+  platform: 'test-platform',
+  supported_platform: true,
+  provider: 'fake',
+  provider_id: 'fake_desktop',
+  backend: 'fake',
+  available: true,
+  enabled: true,
+  usable: true,
+  detail: 'Desktop UI Automation test provider ready',
+  probe_window_count: 1,
+  probe_ms: 1.5,
+  versions: {},
+  available_modules: {},
+  technologies: [
+    {
+      name: 'Windows UI Automation',
+      kind: 'OS accessibility API',
+      licence: 'Windows OS component',
+      decision: 'selected',
+      rationale: 'Built-in semantic control inspection.',
+      version: '10.0',
+      available: true,
+    },
+  ],
+  limitations: ['Test provider for frontend unit tests.'],
+  capabilities: {
+    inspection: true,
+    dry_run: true,
+    approval_gated_execution: true,
+    actions: ['focus_window', 'invoke', 'set_text', 'close_window'],
+    coordinate_input: false,
+    screen_capture: false,
+    keyboard_hooks: false,
+  },
+  max_windows: 100,
+  max_elements: 250,
+  max_depth: 6,
 };

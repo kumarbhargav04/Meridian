@@ -11,6 +11,54 @@ Notes, observations, and changes per session (formatted like `CHANGELOG.md`). Da
   - `Fix: handle empty model list`
   - `Feat: add task pause endpoint`
 
+## [2027-01-02] - Phase 8 complete: Desktop Automation & Exports
+### Added / Changed
+- New `backend/meridian/desktop/` package (`errors`, `schemas`, `provider`, `repository`,
+  `service`) + `api/routes_desktop.py`: separate Windows UI Automation (pywinauto `uia`) desktop
+  automation kept apart from browser actions/tasks (`desktop_actions` table via migration
+  `0005_phase8_desktop_exports.py`); read-only window/control inspection (no control values),
+  dry-run previews, strict schemas for `focus_window`/`invoke`/`set_text`/`close_window`,
+  persisted `pending_approval` gate with conditional single-use approve/reject, binding +
+  fingerprint re-verification at execution (fail closed `window_changed`/`target_changed`),
+  typed-text masking (`***` + preserved `text_chars`) and DB scrubbing on settlement/recovery,
+  startup recovery for `executing`/`approved`, audit actions, limits/config
+  (`DESKTOP_ENABLED`, `DESKTOP_MAX_WINDOWS`, `DESKTOP_MAX_ELEMENTS`). Technology evaluation in
+  capabilities/UI: UIA + pywinauto selected; uiautomation evaluated; pyautogui/AutoHotkey/AutoIt
+  rejected; WinAppDriver not adopted.
+- New `backend/meridian/reports/` package (`errors`, `builders`, `service`) +
+  `api/routes_exports.py`: real xlsx/csv/json/docx exports from whitelisted task-result fields +
+  pages passed through `redact_mapping`; formula safety, unique headers, XML safety, atomic
+  server-named files under `EXPORT_DIR` (default `data/exports`), traversal-safe download/delete,
+  sync threadpool routes, file-first delete, task-delete file cleanup, audit logs. Readable
+  document format decision resolved to `.docx` via python-docx.
+- Frontend: `DesktopPage.tsx` (+ test) with capabilities/technology evaluation, window list and
+  control tree inspection, target selection with duplicate-match index, dry-run preview, request
+  + approve/reject UI, masked text count, stale-response guards, honest unavailable states;
+  `ResultsPage.tsx` server-side export create/list/download/delete controls with per-task stale
+  guards; Desktop nav/icon/footer Phase 8; CSS; App test 10 sections.
+- Tests: `test_exports_api.py` (reopen all 4 formats, decompressed XML secret scans, formula
+  safety, task-delete cleanup, audit/traversal/empty task), `test_desktop_api.py` (fake
+  provider), real `test_desktop_windows_integration.py` (native Win32 fixture inspect/set_text/
+  invoke/close + renamed/closed fail-closed; passed on this Windows desktop).
+- Independent reviewer: 1 Blocking (approved-row raw text/recovery gap) + 8 Should-fix + 9 Nits
+  — all fixed and re-verified; follow-up re-review found 2 UI Should-fix regressions (dry-run
+  busy wedge, effective-selector duplicate index) which were fixed with tests (conditional approval UPDATE, recovery `executing`/`approved`,
+  CSV header sanitization, unique headers, decompressed secret tests, idempotent mask count,
+  file-first delete + task cleanup, threadpool export routes, duplicate target index, stale UI
+  guards, null size display, fingerprint `is_password`/window `control_type`, fail-closed
+  missing-window 409, `_is_password` fail-closed, docs/config updates).
+- Docs: `docs/PHASE_8_REPORT.md`, `docs/PHASE_PLAN.md` Phase 8 checked, `README.md`,
+  `.env.example` (`DESKTOP_*`, `EXPORT_DIR`), `.hermes/{ARCHITECTURE,SECURITY,TEST_PLAN,
+  DEVELOPMENT_STATUS,CHANGELOG,Handoff}.md`.
+### Verified
+- Focused backend Phase 8 tests 23 passed (incl. real Windows UIA integration); full gate 7/7
+  PASS exit 0: pytest 333 passed / 3 skipped (same pre-existing live NIM + live research skips),
+  Rust 43 passed, vitest 60 passed (11 files) + typecheck/build (33 modules).
+- Real desktop probe: Windows 10.0.26300, pywinauto UIA available, native fixture inspect/dry-run/
+  approve set_text+invoke/close verified; renamed/closed windows failed closed 409 and scrubbed.
+- Honest NOT TESTED: custom-drawn apps with sparse UIA trees, multi-process approval race
+  harness, non-Windows providers, PDF export (not implemented). Live NIM still BLOCKED.
+
 ## [2027-01-02] - Set faster-whisper primary for English STT
 ### Changed
 - Swapped English STT default route from `tinyasr → faster_whisper` to `faster_whisper → tinyasr` (`config.py`, `.env.example`, `backend/tests/test_voice_ws.py`) based on `docs/VOICE_EVALUATION.md` (`faster-whisper base` 10.20% WER / 2.5s vs TinyASR 12.88% WER / 10.9s).
@@ -18,6 +66,7 @@ Notes, observations, and changes per session (formatted like `CHANGELOG.md`). Da
 - Applied `faster-whisper` CPU latency optimizations in `backend/meridian/voice/stt.py` (`beam_size=1` via `VOICE_WHISPER_BEAM_SIZE`, `temperature=0.0`, `without_timestamps=True`, configurable `VOICE_WHISPER_CPU_THREADS`).
 - Added auto CUDA/CPU switching for `faster-whisper` (`VOICE_WHISPER_DEVICE=auto`, `VOICE_WHISPER_COMPUTE_TYPE=auto`): detects CUDA via `ctranslate2.get_cuda_device_count()` / `torch.cuda.is_available()`, selects `cuda/float16` or `cpu/int8`, and falls back to `cpu/int8` automatically if CUDA initialization fails in `auto` mode.
 - Did **not** convert `TinyAsrProvider` to a persistent warm daemon yet because `tinyasr` is not installed on this machine to verify multi-utterance flushing without EOF (documented as next optimization once tested with the live CLI).
+
 
 ## [2027-01-02] - Phase 7 complete: Voice
 ### Added / Changed

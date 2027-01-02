@@ -108,11 +108,11 @@ explicitly and never reported as passed.
 - [x] Voice tests executed; report + status updated.
 
 ### Phase 8 — Desktop Automation & Exports
-- [ ] Desktop automation module (Windows UI Automation / pywinauto evaluation) with inspection/dry-run, explicit approval gate, audit logging, separate from browser.
-- [ ] Excel (.xlsx), CSV, JSON exports and readable document generation; verified by reopening files and checking content.
-- [ ] No cookies/tokens/secrets in exports; tests prove it.
-- [ ] UI export controls work; approval UI for desktop actions works.
-- [ ] Independent review done; report + status updated.
+- [x] Desktop automation module (Windows UI Automation / pywinauto evaluation) with inspection/dry-run, explicit approval gate, audit logging, separate from browser.
+- [x] Excel (.xlsx), CSV, JSON exports and readable document generation; verified by reopening files and checking content.
+- [x] No cookies/tokens/secrets in exports; tests prove it.
+- [x] UI export controls work; approval UI for desktop actions works.
+- [x] Independent review done; report + status updated.
 
 ### Phase 9 — End-to-End Testing & Hardening
 - [ ] Functional, integration, security, recovery (restart/resume, engine crash), performance, voice, real-website and human-intervention (local challenge page) tests executed with recorded results.
