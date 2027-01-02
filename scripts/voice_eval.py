@@ -66,6 +66,7 @@ from meridian.voice.stt import (  # noqa: E402
     FasterWhisperProvider,
     MoonshineSttProvider,
     TinyAsrProvider,
+    resolve_whisper_runtime,
 )
 from meridian.voice.text import segment_for_tts  # noqa: E402
 from meridian.voice.tts import (  # noqa: E402
@@ -581,9 +582,12 @@ def engine_fingerprint(engine_id: str, language: str, settings: Settings) -> str
         model = ENGINE_SUPPORT["tinyasr"]["model"].get(language, "")
         return f"{model}:offline={int(settings.voice_tinyasr_offline)}"
     if engine_id == "faster_whisper":
+        device, compute_type = resolve_whisper_runtime(
+            settings.voice_whisper_device, settings.voice_whisper_compute_type
+        )
         return (
-            f"{settings.voice_whisper_model}:{settings.voice_whisper_device}:"
-            f"{settings.voice_whisper_compute_type}:beam={settings.voice_whisper_beam_size}:"
+            f"{settings.voice_whisper_model}:{device}:{compute_type}:"
+            f"beam={settings.voice_whisper_beam_size}:"
             f"threads={settings.voice_whisper_cpu_threads}"
         )
     if engine_id == "moonshine":
@@ -1664,6 +1668,12 @@ def main() -> int:
                 "voice_whisper_model": settings.voice_whisper_model,
                 "voice_whisper_device": settings.voice_whisper_device,
                 "voice_whisper_compute_type": settings.voice_whisper_compute_type,
+                "voice_whisper_resolved_device": resolve_whisper_runtime(
+                    settings.voice_whisper_device, settings.voice_whisper_compute_type
+                )[0],
+                "voice_whisper_resolved_compute_type": resolve_whisper_runtime(
+                    settings.voice_whisper_device, settings.voice_whisper_compute_type
+                )[1],
                 "voice_whisper_beam_size": settings.voice_whisper_beam_size,
                 "voice_whisper_cpu_threads": settings.voice_whisper_cpu_threads,
                 "voice_tinyasr_offline": settings.voice_tinyasr_offline,

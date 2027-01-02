@@ -259,7 +259,7 @@ def _detect_cuda_available() -> bool:
         return False
 
 
-def _resolve_whisper_runtime(device: str, compute_type: str) -> tuple[str, str]:
+def resolve_whisper_runtime(device: str, compute_type: str) -> tuple[str, str]:
     """Resolve `auto` device and compute_type for faster-whisper."""
     dev = (device or "auto").strip().lower()
     if dev == "auto":
@@ -293,7 +293,7 @@ class FasterWhisperProvider:
     def _runtime_target(self) -> tuple[str, str]:
         if self._resolved_device and self._resolved_compute_type:
             return self._resolved_device, self._resolved_compute_type
-        return _resolve_whisper_runtime(
+        return resolve_whisper_runtime(
             self.settings.voice_whisper_device,
             self.settings.voice_whisper_compute_type,
         )
@@ -326,7 +326,7 @@ class FasterWhisperProvider:
             download_root = self.settings.resolved_whisper_download_root
             download_root.mkdir(parents=True, exist_ok=True)
             configured_device = (self.settings.voice_whisper_device or "auto").strip().lower()
-            device, compute_type = _resolve_whisper_runtime(
+            device, compute_type = resolve_whisper_runtime(
                 self.settings.voice_whisper_device,
                 self.settings.voice_whisper_compute_type,
             )

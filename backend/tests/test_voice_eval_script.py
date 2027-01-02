@@ -55,26 +55,64 @@ def test_latency_stats_and_percentile() -> None:
     assert ve.latency_stats([]) == {}
 
 
-def test_engine_fingerprint_tracks_model_configuration(tmp_path: Path) -> None:
-    base = Settings(data_dir=tmp_path)
+def test_engine_fingerprint_tracks_model_configuration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = Settings(data_dir=tmp_path, voice_whisper_device="cpu", voice_whisper_compute_type="int8")
     assert ve.engine_fingerprint("tinyasr", "en", base) == "en-es-it-pt:offline=0"
     assert ve.engine_fingerprint("tinyasr", "te", base) == "ta-te-kn-ml:offline=0"
     assert ve.engine_fingerprint("faster_whisper", "te", base) == "base:cpu:int8:beam=1:threads=0"
     assert ve.engine_fingerprint("moonshine", "en", base) == "tiny_streaming"
 
-    changed = Settings(data_dir=tmp_path, voice_whisper_model="small")
+    changed = Settings(
+        data_dir=tmp_path,
+        voice_whisper_device="cpu",
+        voice_whisper_compute_type="int8",
+        voice_whisper_model="small",
+    )
     assert ve.engine_fingerprint("faster_whisper", "te", changed) != ve.engine_fingerprint(
         "faster_whisper", "te", base
     )
     changed_decode = Settings(
-        data_dir=tmp_path, voice_whisper_beam_size=5, voice_whisper_cpu_threads=8
+        data_dir=tmp_path,
+        voice_whisper_device="cpu",
+        voice_whisper_compute_type="int8",
+        voice_whisper_beam_size=5,
+        voice_whisper_cpu_threads=8,
     )
     assert (
         ve.engine_fingerprint("faster_whisper", "te", changed_decode)
         == "base:cpu:int8:beam=5:threads=8"
     )
+    explicit_runtime = Settings(
+        data_dir=tmp_path,
+        voice_whisper_device="cpu",
+        voice_whisper_compute_type="float32",
+    )
+    assert (
+        ve.engine_fingerprint("faster_whisper", "te", explicit_runtime)
+        == "base:cpu:float32:beam=1:threads=0"
+    )
     changed_arch = Settings(data_dir=tmp_path, voice_moonshine_model_arch="base_streaming")
     assert ve.engine_fingerprint("moonshine", "en", changed_arch) == "base_streaming"
+
+
+def test_engine_fingerprint_auto_runtime_follows_hardware(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from meridian.voice import stt
+
+    auto = Settings(data_dir=tmp_path)
+    monkeypatch.setattr(stt, "_detect_cuda_available", lambda: True)
+    assert (
+        ve.engine_fingerprint("faster_whisper", "en", auto)
+        == "base:cuda:float16:beam=1:threads=0"
+    )
+    monkeypatch.setattr(stt, "_detect_cuda_available", lambda: False)
+    assert (
+        ve.engine_fingerprint("faster_whisper", "en", auto)
+        == "base:cpu:int8:beam=1:threads=0"
+    )
 
 
 def test_sanitize_paths_scrubs_home_from_strings_lists_and_tuples() -> None:
